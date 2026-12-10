@@ -34,7 +34,7 @@ User resolution, when `RESOLVE_USERS=true`:
 | Call | Used for |
 | ---- | -------- |
 | `GET /user/{account_id}` | `user_id` → login, cached in SQLite |
-| `POST /graphql` `enterprise.ownerInfo.samlIdentityProvider.externalIdentities` | login → SCIM or SAML email, loaded once per run |
+| `POST /graphql` `enterprise.ownerInfo.samlIdentityProvider.externalIdentities` (or `oidcProvider.externalIdentities` for OIDC) | login → SCIM or SAML email, loaded once per run |
 
 `RESOLVE_USERS=false` skips both calls and uses `github-user-<id>` as `end_user`.
 
@@ -217,7 +217,7 @@ SQLite at `<cache-dir>/<cache-key>/copilot_store.db`. The cache key is a short h
 - No thumbs or other feedback is present. `user_feedback` is always empty.
 - Event Hubs is not a source. Streaming is S3 or Azure Blob.
 - Team, market, and tenure need the Entra join, and the email has to match `mail` or `userPrincipalName`.
-- Login → email needs an enterprise-owner token and SAML or SCIM external identities. Without them, `end_user` falls back to the login, then to `github-user-<id>`. If the email or login lookup is rejected (for example a token that is not an enterprise owner), the sync logs one warning and uses the fallback for the rest of the run.
+- Login → email needs an enterprise-owner token and SAML or SCIM external identities. OIDC (Enterprise Managed Users with Entra ID) is supported via `oidcProvider`. Without them, `end_user` falls back to the login, then to `github-user-<id>`. If the email or login lookup is rejected (for example a token that is not an enterprise owner), the sync logs one warning and uses the fallback for the rest of the run.
 - The record format is taken from GitHub's preview docs and can change.
 
 ## Running
