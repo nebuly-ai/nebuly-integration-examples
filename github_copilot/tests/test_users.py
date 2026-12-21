@@ -72,6 +72,51 @@ def test_user_resolver_login_and_email(tmp_path: Path) -> None:
     assert resolver_off.resolve(42) == ResolvedUser("github-user-42", None)
 
 
+def test_user_resolver_email_from_oidc_provider(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/user/7":
+            return httpx.Response(200, json={"login": "oidc-octo_acme"})
+        if request.url.path == "/graphql":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "enterprise": {
+                            "ownerInfo": {
+                                "samlIdentityProvider": None,
+                                "oidcProvider": {
+                                    "externalIdentities": {
+                                        "pageInfo": {"hasNextPage": False},
+                                        "nodes": [
+                                            {
+                                                "user": {
+                                                    "databaseId": 7,
+                                                    "login": "oidc-octo_acme",
+                                                },
+                                                "scimIdentity": {
+                                                    "emails": [
+                                                        {
+                                                            "value": "oidc-octo@example.com",  # noqa: E501
+                                                            "primary": True,
+                                                        }
+                                                    ]
+                                                },
+                                            }
+                                        ],
+                                    }
+                                },
+                            }
+                        }
+                    }
+                },
+            )
+        return httpx.Response(404)
+
+    resolver = _resolver(tmp_path, handler)
+    expected = ResolvedUser("oidc-octo@example.com", "oidc-octo@example.com")
+    assert resolver.resolve(7) == expected
+
+
 def _warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     return [r for r in caplog.records if r.levelno == logging.WARNING]
 
@@ -140,7 +185,7 @@ def test_missing_login_is_not_refetched(tmp_path: Path) -> None:
 def test_transient_login_error_is_retried(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(UserResolver._fetch_login.retry, "sleep", lambda _s: None)
+    monkeypatch.setattr(UserResolver._fetch_login.retry, "sleep", lambda _s: None)  # type: ignore[attr-defined]
     attempts = {"n": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:

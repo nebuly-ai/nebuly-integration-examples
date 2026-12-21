@@ -22,18 +22,26 @@ query($slug: String!, $cursor: String) {
       samlIdentityProvider {
         externalIdentities(first: 100, after: $cursor) {
           pageInfo { hasNextPage endCursor }
-          nodes {
-            samlIdentity { nameId }
-            scimIdentity {
-              username
-              emails { value primary }
-            }
-            user { databaseId login }
-          }
+          nodes { ...IdentityFields }
+        }
+      }
+      oidcProvider {
+        externalIdentities(first: 100, after: $cursor) {
+          pageInfo { hasNextPage endCursor }
+          nodes { ...IdentityFields }
         }
       }
     }
   }
+}
+
+fragment IdentityFields on ExternalIdentity {
+  samlIdentity { nameId }
+  scimIdentity {
+    username
+    emails { value primary }
+  }
+  user { databaseId login }
 }
 """
 
@@ -87,9 +95,11 @@ def _email_from_node(node: dict[str, Any]) -> str | None:
 def _external_identities(payload: object) -> dict[str, Any] | None:
     enterprise = payload.get("enterprise") if isinstance(payload, dict) else None
     owner_info = enterprise.get("ownerInfo") if isinstance(enterprise, dict) else None
-    provider = (
-        owner_info.get("samlIdentityProvider") if isinstance(owner_info, dict) else None
-    )
+    if not isinstance(owner_info, dict):
+        return None
+    provider = owner_info.get("samlIdentityProvider")
+    if not isinstance(provider, dict):
+        provider = owner_info.get("oidcProvider")
     identities = (
         provider.get("externalIdentities") if isinstance(provider, dict) else None
     )
