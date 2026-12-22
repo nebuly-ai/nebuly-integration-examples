@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from langfuse_sync.converter import (
     convert_observations_to_traces,
@@ -13,6 +14,7 @@ from langfuse_sync.models import (
     LangfuseTrace,
     LLMTrace,
     RetrievalTrace,
+    SkillTrace,
 )
 
 
@@ -187,3 +189,12 @@ def test_embedding_trace_and_usage_fallback() -> None:
     assert llm.input_tokens == 4
     assert llm.output_tokens == 1
     assert llm.cost == 2
+
+
+def test_skill_tag_becomes_skill_trace(monkeypatch: Any) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    trace = _minimal_trace(tags=["skill:Brand check"])
+    interaction = interaction_from_langfuse_trace(trace, [])
+    assert interaction is not None
+    skills = [t for t in interaction.traces if isinstance(t, SkillTrace)]
+    assert [s.name for s in skills] == ["Brand check"]

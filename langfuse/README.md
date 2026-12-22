@@ -35,6 +35,7 @@ cp .env.example .env
 | `LANGFUSE_SETTLE_LAG_SECONDS` | no       | `900`                                                                        | Do not sync traces newer than `now - lag`                |
 | `NEBULY_ENDPOINT`             | no       | `https://backend.nebuly.com/event-ingestion/api/v3/events/trace_interaction` | Nebuly ingestion endpoint                                |
 | `ANONYMIZE`                   | no       | `false`                                                                      | Set to `true` to anonymize content in the Nebuly payload |
+| `SEND_SKILL_TRACES`           | no       | `true`                                                                       | When `true`, skills are taken from `Skill` tool observations, `skill:<name>` trace tags, and `metadata.skill` on any observation. Set `false` for today's payloads only. Requires event ingestion that accepts `SkillTrace`. |
 | `MAX_CONCURRENCY`             | no       | `5`                                                                          | Max in-flight requests per service (Langfuse and Nebuly) |
 
 For self-hosted Langfuse, set `LANGFUSE_BASE_URL` to your instance origin (e.g. `https://langfuse.mycompany.com`) with no `/api/public` suffix.
@@ -87,6 +88,16 @@ poetry run python -m langfuse_sync
 - **Skipped empty traces:** Empty input and output are not POSTed; watermark still advances.
 - **HTTP 413:** Skipped with a warning; watermark advances.
 - **Tags & metadata:** Langfuse trace tags map to Nebuly tags (`team:Engineering` → key `team`). Trace `metadata` is flattened into dot-separated keys; list values of scalars join with `, `; Langfuse tags win on name collisions. Observation metadata is not sent.
+
+## Skill traces
+
+When `SEND_SKILL_TRACES` is `true` (default), skills are detected from:
+
+- `TOOL` observations whose name is `Skill` and whose input JSON includes a `skill` (or `name`) field
+- trace tags `skill:<name>` (deduped with other sources on the same interaction)
+- `metadata.skill` on any observation (including types that are otherwise skipped)
+
+Interactions already sent before you enable skill traces are not updated retroactively.
 
 ## Layout
 

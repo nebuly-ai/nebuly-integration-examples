@@ -208,6 +208,7 @@ SQLite at `<cache-dir>/<cache-key>/copilot_store.db`. The cache key is a short h
 - Helper calls that miss `is_background_call` and the prefix list are ingested as normal turns.
 - Input and output sent to Nebuly are capped at 8000 characters. GitHub's own 1 MB body cap is separate and sets the `truncated` tag.
 - Retrieval traces and the `tools used` tag come from tool calls and `role: tool` results after the turn-start user message on the last call of the turn, so tools from earlier turns of the conversation are not repeated.
+- Agent skills (Cursor-style `Skill` tools or similar) are not captured from GitHub Copilot usage records today.
 
 ### Coverage
 

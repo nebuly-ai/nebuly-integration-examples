@@ -44,6 +44,7 @@ Where the data is and the secrets come from environment variables (or `.env`). H
 | `PSEUDONYMIZE_END_USER` | no | `false` | Send a pseudonym of the user id instead of the id itself, see [End user](#end-user) |
 | `USER_HASH_SECRET` | if `PSEUDONYMIZE_END_USER=true` | none | Secret key of the end user pseudonym |
 | `ANONYMIZE` | no | `false` | Sets `anonymize` on the Nebuly payload |
+| `SEND_SKILL_TRACES` | no | `true` | When `true`, answered `Skill` tool calls become `SkillTrace` payloads instead of retrieval traces. Custom agents can map other tools via `customize_traces`. Requires event ingestion that accepts `SkillTrace`. |
 
 Booleans accept `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`; anything else is an error.
 

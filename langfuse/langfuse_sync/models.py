@@ -25,6 +25,7 @@ class LangfuseObservation(TypedDict, total=False):
     usage: dict[str, int]
     calculatedTotalCost: float
     costDetails: dict[str, float]
+    metadata: JsonValue
 
 
 class LangfuseTrace(TypedDict, total=False):
@@ -84,9 +85,15 @@ class RetrievalTracePayload(TypedDict):
     outputs: list[str]
 
 
+class SkillTracePayload(TypedDict):
+    name: str
+
+
 class NebulyRequestPayload(TypedDict):
     interaction: InteractionPayload
-    traces: list[LLMTracePayload | EmbeddingTracePayload | RetrievalTracePayload]
+    traces: list[
+        LLMTracePayload | EmbeddingTracePayload | RetrievalTracePayload | SkillTracePayload
+    ]
     user_feedback: list[dict[str, str | int]]
     anonymize: bool
 
@@ -139,6 +146,14 @@ class RetrievalTrace:
 
 
 @dataclass
+class SkillTrace:
+    name: str
+
+    def to_dict(self) -> SkillTracePayload:
+        return {"name": self.name}
+
+
+@dataclass
 class Interaction:
     conversation_id: str
     input: str
@@ -147,7 +162,7 @@ class Interaction:
     time_end: str
     end_user: str
     tags: dict[str, str]
-    traces: list[RetrievalTrace | LLMTrace | EmbeddingTrace]
+    traces: list[RetrievalTrace | LLMTrace | EmbeddingTrace | SkillTrace]
 
     def to_interaction_dict(self) -> InteractionPayload:
         return {

@@ -338,3 +338,42 @@ def test_models_tag_lists_every_model_only_when_there_are_several() -> None:
     assert tags["model"] == "claude-haiku-5-5"
     assert tags["models"] == "claude-haiku-5-5,gpt-6.1-terra"
     assert tags["tools used"] == "delegate"
+
+
+def test_skill_tool_becomes_skill_trace(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    skill_tool = {
+        "toolUse": {
+            "toolUseId": "s1",
+            "name": "Skill",
+            "input": {"skill": "runbook"},
+        },
+    }
+    history = [
+        user("Go"),
+        {"role": "assistant", "content": [skill_tool]},
+        _results(("s1", "ok")),
+    ]
+    payload = _payload(_interaction(_call("p1", 0, history, "Done.")))
+    skills = [trace for trace in payload["traces"] if set(trace.keys()) == {"name"}]
+    assert skills == [{"name": "runbook"}]
+    assert not any(trace.get("source") == "Skill" for trace in payload["traces"])
+
+
+def test_skill_traces_off_keeps_retrieval_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "false")
+    skill_tool = {
+        "toolUse": {
+            "toolUseId": "s1",
+            "name": "Skill",
+            "input": {"skill": "runbook"},
+        },
+    }
+    history = [
+        user("Go"),
+        {"role": "assistant", "content": [skill_tool]},
+        _results(("s1", "ok")),
+    ]
+    payload = _payload(_interaction(_call("p1", 0, history, "Done.")))
+    assert [trace for trace in payload["traces"] if set(trace.keys()) == {"name"}] == []
+    assert any(trace.get("source") == "Skill" for trace in payload["traces"])

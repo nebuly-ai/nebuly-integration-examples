@@ -241,6 +241,30 @@ def _tool_source(plugin: AISystemPlugin) -> str | None:
     return None
 
 
+def _append_skill_trace(
+    traces: list[dict[str, Any]],
+    seen_skill_names: set[str],
+    source: str,
+) -> bool:
+    from .skills import (  # noqa: PLC0415
+        send_skill_traces_enabled,
+        skill_name_from_tool_source,
+        skill_trace_dict,
+    )
+
+    if not send_skill_traces_enabled():
+        return False
+    skill_name = skill_name_from_tool_source(source)
+    if skill_name is None or skill_name in seen_skill_names:
+        return skill_name is not None
+    payload = skill_trace_dict(skill_name)
+    if payload is None:
+        return True
+    traces.append(payload)
+    seen_skill_names.add(skill_name)
+    return True
+
+
 def _tool_traces(audit: CopilotAuditRecord) -> list[dict[str, Any]]:
     """Retrieval traces for agent tool calls.
 
@@ -250,14 +274,19 @@ def _tool_traces(audit: CopilotAuditRecord) -> list[dict[str, Any]]:
     """
     traces: list[dict[str, Any]] = []
     call_sources: set[str] = set()
+    seen_skill_names: set[str] = set()
     for source, events in _tool_calls(audit):
         call_sources.add(source)
+        if _append_skill_trace(traces, seen_skill_names, source):
+            continue
         traces.append({"source": source, "input": "", "outputs": [events[-1]]})
     for plugin in audit.ai_system_plugins:
         tool_source = _tool_source(plugin)
         if tool_source is None or tool_source in call_sources:
             continue
         call_sources.add(tool_source)
+        if _append_skill_trace(traces, seen_skill_names, tool_source):
+            continue
         traces.append({"source": tool_source, "input": "", "outputs": []})
     return traces
 

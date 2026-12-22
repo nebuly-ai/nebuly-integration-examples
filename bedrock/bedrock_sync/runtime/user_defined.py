@@ -138,18 +138,34 @@ def trace_cost(invocations: list[Invocation]) -> int | None:  # noqa: ARG001
 
 def build_retrieval_traces(interaction: Interaction) -> list[dict[str, Any]]:
     """One retrieval trace per answered tool call of the main agent."""
+    from bedrock_sync.shared.skills import (  # noqa: PLC0415
+        send_skill_traces_enabled,
+        skill_name_from_tool_input,
+        skill_trace_dict,
+    )
+
     final = interaction.final
     if final is None:
         return []
-    return [
-        {
-            "source": tool.tool_name or "tool",
-            "input": truncate(canonical_json(tool.tool_input)),
-            "outputs": [truncate(result)],
-        }
-        for tool, result in tool_calls(final)
-        if result is not None
-    ]
+    traces: list[dict[str, Any]] = []
+    for tool, result in tool_calls(final):
+        if tool.tool_name == "Skill" and send_skill_traces_enabled():
+            skill_name = skill_name_from_tool_input(tool.tool_input)
+            if skill_name is not None:
+                payload = skill_trace_dict(skill_name)
+                if payload is not None:
+                    traces.append(payload)
+            continue
+        if result is None:
+            continue
+        traces.append(
+            {
+                "source": tool.tool_name or "tool",
+                "input": truncate(canonical_json(tool.tool_input)),
+                "outputs": [truncate(result)],
+            }
+        )
+    return traces
 
 
 def customize_traces(

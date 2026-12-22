@@ -494,6 +494,74 @@ def test_tools_skills_tags_from_assistant() -> None:
     assert tags["conversation mode"] == "default"
 
 
+def test_chat_payload_includes_skill_traces(monkeypatch: Any) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    records = [
+        _msg("u1", author_type="user", created_at=_ts(9), text="hello"),
+        ConversationMessageRecord(
+            actor=Actor(user_id="u1", user_email="user@example.com"),
+            message=ChatMessagePayload(
+                id="a1",
+                created_at=_ts(9, 1),
+                author=MessageAuthor(
+                    type="assistant",
+                    skills_used_names=["Research"],
+                ),
+                content=MessageContent(type="text", value="hi"),
+            ),
+            previous_message_id="u1",
+            conversation=ConversationRef(id="conv-1", title="Title"),
+        ),
+        _msg(
+            "u2",
+            author_type="user",
+            created_at=_ts(9, 2),
+            text="next",
+            previous_message_id="a1",
+        ),
+    ]
+    first = _assembled(records, now=_ts(9, 3))[0]
+    payload = interaction_to_payload(
+        first, retrieval_traces=[], anonymize=False, directory=None
+    )
+    assert payload is not None
+    assert {"name": "Research"} in payload["traces"]
+
+
+def test_skill_traces_off_by_env(monkeypatch: Any) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "false")
+    records = [
+        _msg("u1", author_type="user", created_at=_ts(9), text="hello"),
+        ConversationMessageRecord(
+            actor=Actor(user_id="u1"),
+            message=ChatMessagePayload(
+                id="a1",
+                created_at=_ts(9, 1),
+                author=MessageAuthor(
+                    type="assistant",
+                    skills_used_names=["Research"],
+                ),
+                content=MessageContent(type="text", value="hi"),
+            ),
+            previous_message_id="u1",
+            conversation=ConversationRef(id="conv-1"),
+        ),
+        _msg(
+            "u2",
+            author_type="user",
+            created_at=_ts(9, 2),
+            text="next",
+            previous_message_id="a1",
+        ),
+    ]
+    first = _assembled(records, now=_ts(9, 3))[0]
+    payload = interaction_to_payload(
+        first, retrieval_traces=[], anonymize=False, directory=None
+    )
+    assert payload is not None
+    assert not any(set(trace.keys()) == {"name"} for trace in payload["traces"])
+
+
 def test_missing_created_at_falls_back_to_timestamp() -> None:
     records = [
         ConversationMessageRecord(
