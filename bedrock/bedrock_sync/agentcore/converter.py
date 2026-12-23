@@ -111,7 +111,7 @@ def _interaction_tool_traces(
                 payload = skill_trace_dict(skill_name)
                 if payload is not None:
                     traces.append(payload)
-            continue
+                    continue
         traces.append(
             {
                 "source": tool.name,

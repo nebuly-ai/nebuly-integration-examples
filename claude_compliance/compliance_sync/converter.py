@@ -17,6 +17,7 @@ from .models import (
 )
 from .skills import (
     send_skill_traces_enabled,
+    skill_names_from_tool_io,
     skill_name_from_skill_tool_input,
     skill_trace,
 )
@@ -72,17 +73,32 @@ def tool_retrieval_traces_from_messages(  # noqa: C901, PLR0912
             results_by_name.setdefault(name, deque()).append(_tool_result_text(block))
 
     traces: list[dict[str, Any]] = []
+    skill_names_reported: set[str] = set()
 
     for tool_use in tool_uses:
-        if tool_use.name == "Skill" and send_skill_traces_enabled():
-            skill_name = skill_name_from_skill_tool_input(
-                tool_use.input, truncated=tool_use.truncated
-            )
-            if skill_name is not None:
-                payload = skill_trace(skill_name)
-                if payload is not None:
-                    traces.append(payload)
-            continue
+        if send_skill_traces_enabled():
+            if tool_use.name == "Skill":
+                skill_name = skill_name_from_skill_tool_input(
+                    tool_use.input, truncated=tool_use.truncated
+                )
+                if skill_name is not None:
+                    payload = skill_trace(skill_name)
+                    if payload is not None:
+                        traces.append(payload)
+                        skill_names_reported.add(payload["name"])
+                        continue
+            else:
+                for name in skill_names_from_tool_io(
+                    tool_use.name,
+                    _canonical_json(tool_use.input),
+                    truncated=tool_use.truncated,
+                ):
+                    if name in skill_names_reported:
+                        continue
+                    payload = skill_trace(name)
+                    if payload is not None:
+                        traces.append(payload)
+                        skill_names_reported.add(payload["name"])
         tool_id = tool_use.id
         result_text: str | None = None
         if tool_id and tool_id in results_by_id:

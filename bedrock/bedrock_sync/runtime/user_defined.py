@@ -155,7 +155,7 @@ def build_retrieval_traces(interaction: Interaction) -> list[dict[str, Any]]:
                 payload = skill_trace_dict(skill_name)
                 if payload is not None:
                     traces.append(payload)
-            continue
+                    continue
         if result is None:
             continue
         traces.append(

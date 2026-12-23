@@ -6,7 +6,7 @@ MAX_SKILL_NAME_LEN = 255
 
 
 def send_skill_traces_enabled() -> bool:
-    raw = os.environ.get("SEND_SKILL_TRACES", "true")
+    raw = os.environ.get("SEND_SKILL_TRACES", "false")
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 

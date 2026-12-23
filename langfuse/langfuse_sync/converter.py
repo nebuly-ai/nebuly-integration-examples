@@ -22,6 +22,7 @@ from langfuse_sync.skills import (
     skill_name_from_observation_metadata,
     skill_name_from_skill_tool_input,
     skill_names_from_tags,
+    skill_names_from_tool_io,
     skill_trace,
 )
 
@@ -368,15 +369,17 @@ def convert_observations_to_traces(
             continue
 
         obs_name = str(observation.get("name") or "")
-        if obs_type == "TOOL" and obs_name == "Skill" and send_skill_traces_enabled():
+        is_skill_observation = obs_name == "Skill" and obs_type in {"TOOL", "SPAN"}
+        if is_skill_observation and send_skill_traces_enabled():
             skill_name = skill_name_from_skill_tool_input(observation.get("input"))
             if skill_name is not None:
                 payload = skill_trace(skill_name)
                 if payload is not None:
                     traces.append(SkillTrace(name=payload["name"]))
-            elif metadata_skill is not None:
+                    continue
+            if metadata_skill is not None:
                 traces.append(metadata_skill)
-            continue
+                continue
 
         if obs_type in {"RETRIEVER", "TOOL"} or (
             obs_type == "SPAN"
@@ -395,6 +398,17 @@ def convert_observations_to_traces(
             )
             if metadata_skill is not None:
                 traces.append(metadata_skill)
+            if send_skill_traces_enabled() and obs_type == "TOOL":
+                existing = {
+                    item.name for item in traces if isinstance(item, SkillTrace)
+                }
+                for name in skill_names_from_tool_io(
+                    obs_name, observation.get("input")
+                ):
+                    if name in existing:
+                        continue
+                    traces.append(SkillTrace(name=name))
+                    existing.add(name)
             continue
 
         if metadata_skill is not None:

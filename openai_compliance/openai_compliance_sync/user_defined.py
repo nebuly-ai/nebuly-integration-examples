@@ -79,8 +79,6 @@ def _chat_skill_traces(interaction: AssembledInteraction) -> list[dict[str, Any]
         if author is None:
             continue
         names = list(author.skills_used_names)
-        if not names:
-            names = [skill_id for skill_id in author.skills_used if skill_id]
         for raw_name in names:
             payload = skill_trace(raw_name)
             if payload is not None:
