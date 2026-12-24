@@ -98,7 +98,8 @@ Each POST body has `{ interaction, traces, user_feedback, anonymize }`.
 | `interaction.time_start` / `time_end` | User / last assistant `message.created_at` (falls back to envelope `timestamp`) |
 | `interaction.end_user` | `actor.user_id` |
 | `interaction.tags` | Assistants' tools/skills, conversation metadata, Entra segments |
-| `traces` | `APP_LOG` request/response pairs in the interaction window + `LLMTrace` (no token fields on chat) |
+| `traces` | `APP_LOG` request/response pairs in the interaction window plus an LLM trace |
+| `traces[].cache_read_input_tokens` (LLM trace) | The final assistant reply's `message.token_usage.cached_input_tokens` when reported, otherwise `null`. Cache writes are always `null` on chat. |
 | `user_feedback` | Inferred `regenerate` / `edit` slugs from the message tree (see limitations) |
 
 Interaction key: user `message.id`. Closed when a later user message exists in the thread or when the last assistant message is older than `INTERACTION_IDLE_MINUTES`. Duplicate `message.id` rows update the stored snapshot when the envelope timestamp is newer.
@@ -112,6 +113,8 @@ Interaction key: user `message.id`. Closed when a later user message exists in t
 | `interaction.time_start` / `time_end` | Prompt timestamp / last response or tool event |
 | `interaction.end_user` | `actor.user_id` |
 | `traces[].cost` (LLM trace) | `CODEX_TURN` `cost_usd` + `estimated_cost_usd` (micro-dollars) when a turn record is present |
+| `traces[].cache_read_input_tokens` (LLM trace) | `CODEX_TURN.payload.token_usage.cached_input_tokens`, including zero. If absent, sum successful responses once per `call_id` (or `event_id` when absent). Skip conflicting counts for a call and responses that name a different model. Use `null` if no count remains. |
+| `traces[].cache_write_input_tokens` (LLM trace) | `null` because the mapped Codex events supply no separate write count |
 | `traces` | `LLMTrace` plus tool traces from `TOOL_CALL_COMPLETED` / `TOOL_CALL_FAILED` |
 | `user_feedback` | Customer hooks via `build_codex_user_feedback` (no platform thumbs on Codex rows) |
 

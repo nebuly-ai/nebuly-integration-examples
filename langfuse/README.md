@@ -80,6 +80,17 @@ poetry run python -m langfuse_sync --from-date 2026-06-01 --to-date 2026-06-23 -
 poetry run python -m langfuse_sync
 ```
 
+## Cache token counts
+
+Each LLM trace carries two optional measurements from its observation's `usageDetails`. Embedding and retrieval traces omit both fields.
+
+| Nebuly field | Accepted Langfuse keys |
+| --- | --- |
+| `cache_read_input_tokens` | `input_cached_tokens`, `input_cache_read`, `cache_read_input_tokens`, `cached_content_token_count` |
+| `cache_write_input_tokens` | `input_cache_write_tokens`, `input_cache_creation`, `cache_creation_input_tokens`, `cache_write_tokens`, `input_cache_write`, `cache_write_input_tokens` |
+
+Each count accepts non-negative integers, including zero. Matching aliases count once. If valid aliases disagree, the sync logs a warning and sends `null` for that count. Missing or invalid counts also yield `null`. Input tokens, output tokens and total cost keep their existing values.
+
 ## Known limitations
 
 - **Trace updates after settle lag:** Langfuse v3 has no trace `updatedAt`; late changes are not re-sent. Increase `LANGFUSE_SETTLE_LAG_SECONDS` for long runs.

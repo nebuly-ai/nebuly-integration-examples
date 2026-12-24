@@ -558,6 +558,8 @@ def test_codex_waits_for_turn_record_then_sends_with_cost(
         timestamp=datetime_to_timestamp_str(prompt_ts + timedelta(minutes=2)),
     )
     turn_row = _codex_turn_row("turn-1")
+    turn_row["payload"]["token_usage"]["cached_input_tokens"] = 2
+    response["event_details"]["token_usage"]["cached_input_tokens"] = 1
 
     transport1 = _make_transport(
         pages={
@@ -592,7 +594,11 @@ def test_codex_waits_for_turn_record_then_sends_with_cost(
     RecordingNebuly.all_sent.clear()
     second = run_sync(_config(tmp_path, sources=("codex",), codex_cost_wait_hours=4))
     assert second.sources["codex"].sent == 1
-    assert RecordingNebuly.all_sent[-1]["traces"][-1]["cost"] == 10_000
+    trace = RecordingNebuly.all_sent[-1]["traces"][-1]
+    assert trace["cost"] == 10_000
+    assert trace["input_tokens"] == 5
+    assert trace["cache_read_input_tokens"] == 2
+    assert trace["cache_write_input_tokens"] is None
 
 
 def test_codex_sent_without_cost_after_wait(

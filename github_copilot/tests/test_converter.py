@@ -266,6 +266,51 @@ def _tool_turn_calls() -> tuple[Call, Call]:
     return first, last
 
 
+def test_reported_cache_counts_are_grouped_once_per_model(tmp_path: Path) -> None:
+    first, last = _tool_turn_calls()
+
+    def with_usage(call: Call, read: int, write: int) -> Call:
+        body = json.loads(json.loads(call.response_body))
+        body["usage"] = {
+            "prompt_tokens": 10,
+            "completion_tokens": 3,
+            "prompt_tokens_details": {
+                "cached_tokens": read,
+                "cache_write_tokens": write,
+            },
+        }
+        return replace(call, response_body=_wrap(body))
+
+    middle = replace(
+        first,
+        github_request_id="req-mid",
+        request_timestamp_ms=2100,
+        response_timestamp_ms=2900,
+    )
+    calls = (with_usage(first, 3, 1), with_usage(middle, 5, 2), with_usage(last, 0, 7))
+    turn = replace(_closed_turn(tmp_path, first, last), calls=calls)
+
+    payload = turn_to_payload(
+        turn, end_user="u", email=None, anonymize=False, directory=None
+    )
+
+    assert not isinstance(payload, SkipReason)
+    traces = payload["traces"]
+    assert {
+        trace["model"]: (
+            trace["cache_read_input_tokens"],
+            trace["cache_write_input_tokens"],
+            trace["input_tokens"],
+            trace["output_tokens"],
+        )
+        for trace in traces
+        if "model" in trace
+    } == {"model-a": (8, 3, 9, 6), "model-b": (0, 7, 3, 3)}
+    [tool] = [trace for trace in traces if "source" in trace]
+    assert "cache_read_input_tokens" not in tool
+    assert "cache_write_input_tokens" not in tool
+
+
 def test_out_of_order_calls_match_chronological_result(tmp_path: Path) -> None:
     first, last = _tool_turn_calls()
     turn = _closed_turn(tmp_path, first, last)

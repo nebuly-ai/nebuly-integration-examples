@@ -82,6 +82,8 @@ def build_chat_traces(
                 {"role": "user", "content": truncate_text(user_text(interaction.user))}
             ],
             "output": truncate_text(interaction.assistant_output_text()),
+            "cache_read_input_tokens": interaction.cache_read_input_tokens,
+            "cache_write_input_tokens": None,
         }
     )
     return traces
@@ -132,6 +134,7 @@ def build_codex_traces(
     output_tokens: int,
     output_text: str,
     cost: int | None = None,
+    cache_read_input_tokens: int | None = None,
 ) -> list[dict[str, Any]]:
     from .chat_converter import truncate_text  # noqa: PLC0415
     from .codex_converter import prompt_text  # noqa: PLC0415
@@ -168,6 +171,8 @@ def build_codex_traces(
         "output": truncate_text(output_text),
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
+        "cache_read_input_tokens": cache_read_input_tokens,
+        "cache_write_input_tokens": None,
     }
     if cost is not None:
         llm_trace["cost"] = cost

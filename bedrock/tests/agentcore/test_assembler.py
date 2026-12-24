@@ -349,6 +349,38 @@ def test_terminal_export_cannot_change_open_operation_identity() -> None:
     assert "conflicting_span" in actual.warnings
 
 
+@pytest.mark.parametrize(
+    ("other_aliases", "write"), [(False, 45), (True, 45), (True, 0)]
+)
+def test_dotted_cache_write_alias_is_checked_and_counted_once(
+    *, other_aliases: bool, write: int
+) -> None:
+    source, records = parse_case(load("text_cache_read"))
+    chat = next(
+        item for item in records if isinstance(item, Span) and item.name == "chat"
+    )
+    attrs = dict(chat.attributes)
+    if not other_aliases:
+        del attrs["gen_ai.usage.cache_write_input_tokens"]
+        del attrs["gen_ai.usage.cache_creation.input_tokens"]
+    attrs["gen_ai.usage.cache_write.input_tokens"] = write
+    updated = [
+        replace(item, attributes=attrs) if item is chat else item for item in records
+    ]
+
+    snapshot = assemble(source, updated).interactions[0]
+
+    assert snapshot.readiness == "ready"
+    if write != 45:
+        assert "conflicting_usage_aliases" in snapshot.warnings
+        assert not snapshot.model_calls
+    else:
+        [call] = snapshot.model_calls
+        assert call.usage.input_tokens == 4
+        assert call.usage.cache_read_input_tokens == 8994
+        assert call.usage.cache_write_input_tokens == 45
+
+
 def test_optional_cache_counters_may_be_absent_without_losing_model_calls() -> None:
     source, records = parse_case(load("subagent_usage"))
     chat = next(

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+from typing import cast
 
+import pytest
 from langfuse_sync.converter import (
     convert_observations_to_traces,
     interaction_from_langfuse_trace,
@@ -121,6 +123,87 @@ def test_nested_generation_emitted() -> None:
     assert isinstance(traces[0], LLMTrace)
     assert traces[0].model == "gpt-4"
     assert traces[0].cost == 12
+
+
+@pytest.mark.parametrize(
+    ("details", "read", "write"),
+    [
+        ({}, None, None),
+        ({"input_cached_tokens": None, "input_cache_write_tokens": None}, None, None),
+        ({"input_cached_tokens": 0}, 0, None),
+        ({"input_cache_write_tokens": 0}, None, 0),
+        ({"input_cached_tokens": 11, "input_cache_write_tokens": 7}, 11, 7),
+        ({"input_cache_read": 0, "input_cache_creation": 7}, 0, 7),
+        ({"cache_read_input_tokens": 3, "cache_creation_input_tokens": 8}, 3, 8),
+        ({"cached_content_token_count": 6, "cache_write_tokens": 9}, 6, 9),
+        ({"input_cache_write": 3, "cache_write_input_tokens": 3}, None, 3),
+        ({"input_cached_tokens": 2, "cache_read_input_tokens": 2}, 2, None),
+        (
+            {"input_cached_tokens": 0, "input_cache_read": 9, "input_cache_write": 3},
+            None,
+            3,
+        ),
+        (
+            {"input_cache_write": 8, "cache_write_tokens": 9, "input_cache_read": 4},
+            4,
+            None,
+        ),
+        ({"input_cached_tokens": True, "input_cache_write_tokens": 5}, None, 5),
+        ({"input_cached_tokens": 4, "input_cache_write_tokens": -1}, 4, None),
+        ({"input_cached_tokens": "12", "input_cache_write_tokens": 7.0}, None, None),
+        ({"input_cache_creation_5m": 21}, None, None),
+    ],
+)
+def test_generation_forwards_only_reported_cache_counts(
+    details: dict[str, object], read: int | None, write: int | None
+) -> None:
+    observation = cast(
+        LangfuseObservation,
+        {
+            "type": "GENERATION",
+            "model": "example",
+            "input": "question",
+            "output": "answer",
+            "usageDetails": {"input": 3, "output": 2, **details},
+            "usage": {"input": 21, "output": 2},
+            "calculatedTotalCost": 0,
+        },
+    )
+
+    [trace] = convert_observations_to_traces([observation])
+
+    assert isinstance(trace, LLMTrace)
+    payload = trace.to_dict()
+    assert payload["cache_read_input_tokens"] == read
+    assert payload["cache_write_input_tokens"] == write
+    assert payload["input_tokens"] == 3
+    assert payload["output_tokens"] == 2
+    assert payload["cost"] == 0
+
+
+def test_cache_counts_stay_on_the_original_generation() -> None:
+    usage: dict[str, int | None] = {
+        "input_cached_tokens": 5,
+        "input_cache_write_tokens": 0,
+    }
+    observations: list[LangfuseObservation] = [
+        {"type": "GENERATION", "model": "a", "usageDetails": usage},
+        {"type": "GENERATION", "model": "b", "usage": {"input": 5}},
+        {"type": "EMBEDDING", "model": "c", "usageDetails": usage},
+        {"type": "RETRIEVER", "name": "docs", "usageDetails": usage},
+    ]
+
+    first, second, embedding, retrieval = convert_observations_to_traces(observations)
+
+    assert isinstance(first, LLMTrace)
+    assert isinstance(second, LLMTrace)
+    assert first.to_dict()["cache_read_input_tokens"] == 5
+    assert first.to_dict()["cache_write_input_tokens"] == 0
+    assert second.to_dict()["cache_read_input_tokens"] is None
+    assert second.to_dict()["cache_write_input_tokens"] is None
+    for trace in (embedding, retrieval):
+        assert "cache_read_input_tokens" not in trace.to_dict()
+        assert "cache_write_input_tokens" not in trace.to_dict()
 
 
 def test_wrapper_span_skipped_leaf_span_becomes_retrieval() -> None:

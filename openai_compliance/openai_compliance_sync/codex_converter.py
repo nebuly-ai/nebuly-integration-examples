@@ -290,18 +290,26 @@ def _turn_output_text(turn: CodexTurn) -> str:
     return "\n".join(parts)
 
 
-def _sum_response_tokens(turn: CodexTurn) -> tuple[int, int]:
+def _sum_response_tokens(turn: CodexTurn, model: str) -> tuple[int, int, int | None]:
     input_total = 0
     output_total = 0
+    reads_by_call: dict[str, int | None] = {}
     for record in turn.responses:
-        if _is_error_response(record):
+        details = record.event_details
+        if _is_error_response(record) or details is None or details.token_usage is None:
             continue
-        usage = record.event_details.token_usage if record.event_details else None
-        if usage is None:
-            continue
+        usage = details.token_usage
         input_total += usage.input_tokens or 0
         output_total += usage.output_tokens or 0
-    return input_total, output_total
+        reads = usage.reported_cache_reads
+        if reads is None or (details.model and details.model != model):
+            continue
+        call = details.call_id or record.event_id
+        if reads_by_call.setdefault(call, reads) != reads:
+            # Conflicting snapshots cannot establish a count for this call.
+            reads_by_call[call] = None
+    counts = [count for count in reads_by_call.values() if count is not None]
+    return input_total, output_total, sum(counts) if counts else None
 
 
 def _turn_llm_model(turn: CodexTurn) -> str:
@@ -327,14 +335,12 @@ def _micro_cost(turn_record: CodexTurnRecord | None) -> int | None:
 
 def _tokens_from_turn_record(
     turn_record: CodexTurnRecord | None,
-    fallback_input: int,
-    fallback_output: int,
-) -> tuple[int, int]:
-    if turn_record is None:
-        return fallback_input, fallback_output
+    fallback: tuple[int, int, int | None],
+) -> tuple[int, int, int | None]:
+    if turn_record is None or turn_record.payload.token_usage is None:
+        return fallback
     usage = turn_record.payload.token_usage
-    if usage is None:
-        return fallback_input, fallback_output
+    fallback_input, fallback_output, fallback_reads = fallback
     input_tokens = usage.input_tokens
     if input_tokens is None and (
         usage.uncached_input_tokens is not None or usage.cached_input_tokens is not None
@@ -342,8 +348,13 @@ def _tokens_from_turn_record(
         input_tokens = (usage.uncached_input_tokens or 0) + (
             usage.cached_input_tokens or 0
         )
-    output_tokens = usage.output_tokens
-    return input_tokens or fallback_input, output_tokens or fallback_output
+    return (
+        input_tokens or fallback_input,
+        usage.output_tokens or fallback_output,
+        usage.reported_cache_reads
+        if usage.reported_cache_reads is not None
+        else fallback_reads,
+    )
 
 
 def codex_turn_to_payload(
@@ -369,9 +380,9 @@ def codex_turn_to_payload(
         directory,
         email,
     )
-    input_tokens, output_tokens = _sum_response_tokens(turn)
-    input_tokens, output_tokens = _tokens_from_turn_record(
-        turn_record, input_tokens, output_tokens
+    llm_model = _turn_llm_model(turn)
+    input_tokens, output_tokens, cache_reads = _tokens_from_turn_record(
+        turn_record, _sum_response_tokens(turn, llm_model)
     )
 
     time_start = datetime_to_timestamp_str(_event_time(turn.prompt))
@@ -397,9 +408,10 @@ def codex_turn_to_payload(
         "interaction": interaction,
         "traces": user_defined.build_codex_traces(
             turn,
-            llm_model=_turn_llm_model(turn),
+            llm_model=llm_model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            cache_read_input_tokens=cache_reads,
             output_text=output,
             cost=_micro_cost(turn_record),
         ),

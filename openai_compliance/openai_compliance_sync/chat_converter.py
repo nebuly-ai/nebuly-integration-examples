@@ -27,6 +27,13 @@ class AssembledInteraction:
     edited: bool = False
 
     @property
+    def cache_read_input_tokens(self) -> int | None:
+        for record in reversed(self.assistants):
+            if _author_role(record) == "assistant":
+                return record.message.reported_cache_reads
+        return None
+
+    @property
     def llm_model(self) -> str:
         for record in reversed(self.assistants):
             if record.message.author and record.message.author.model:
