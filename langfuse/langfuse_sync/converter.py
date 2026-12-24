@@ -365,7 +365,18 @@ def convert_observations_to_traces(
         if obs_type in _SKIP_OBSERVATION_TYPES:
             continue
 
-        if obs_type == "SPAN" and obs_id in parents_with_children:
+        # An unreadable Skill SPAN with children still becomes a retrieval
+        # trace: the parent-SPAN skip would otherwise drop it entirely.
+        unreadable_skill_span = (
+            is_skill_observation
+            and send_skill_traces_enabled()
+            and obs_type == "SPAN"
+        )
+        if (
+            obs_type == "SPAN"
+            and obs_id in parents_with_children
+            and not unreadable_skill_span
+        ):
             continue
 
         if obs_type == "EMBEDDING":
@@ -382,10 +393,14 @@ def convert_observations_to_traces(
             )
             continue
 
-        if obs_type in {"RETRIEVER", "TOOL"} or (
-            obs_type == "SPAN"
-            and obs_id not in parents_with_children
-            and _stringify(observation.get("output")).strip()
+        if (
+            obs_type in {"RETRIEVER", "TOOL"}
+            or unreadable_skill_span
+            or (
+                obs_type == "SPAN"
+                and obs_id not in parents_with_children
+                and _stringify(observation.get("output")).strip()
+            )
         ):
             traces.append(
                 RetrievalTrace(

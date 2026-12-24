@@ -280,3 +280,30 @@ def test_unreadable_skill_tool_stays_retrieval(monkeypatch: Any) -> None:
     assert [t for t in traces if isinstance(t, SkillTrace)] == []
     retrievals = [t for t in traces if isinstance(t, RetrievalTrace)]
     assert retrievals[0].source == "Skill"
+
+
+def test_unreadable_skill_span_with_children_stays_retrieval(
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    observations: list[LangfuseObservation] = [
+        {
+            "id": "s1",
+            "type": "SPAN",
+            "name": "Skill",
+            "input": "not-json",
+            "output": "ok",
+        },
+        {
+            "id": "c1",
+            "type": "SPAN",
+            "name": "child",
+            "parentObservationId": "s1",
+            "input": "",
+            "output": "child-out",
+        },
+    ]
+    traces = convert_observations_to_traces(observations)
+    assert [t for t in traces if isinstance(t, SkillTrace)] == []
+    retrievals = [t for t in traces if isinstance(t, RetrievalTrace)]
+    assert any(t.source == "Skill" for t in retrievals)

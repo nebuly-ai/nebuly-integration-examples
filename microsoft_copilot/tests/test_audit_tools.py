@@ -267,6 +267,25 @@ def test_named_skill_plugin_becomes_skill_trace(monkeypatch: Any) -> None:
     assert not any(t.get("source", "").startswith("skill/") for t in payload_traces)
 
 
+def test_repeated_skill_invocations_each_emit_a_trace(monkeypatch: Any) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    audit = _record(
+        "skills-repeat",
+        "2026-01-15T10:00:00Z",
+        ["p1"],
+        plugins=[],
+        resources=[
+            _resource("aev1.skill-1", "skill/weekly-report", "approvalRequested"),
+            _resource("aev1.skill-1", "skill/weekly-report", "approvalGrantedOnce"),
+            _resource("aev1.skill-2", "skill/weekly-report", "approvalRequested"),
+            _resource("aev1.skill-2", "skill/weekly-report", "approvalGrantedOnce"),
+        ],
+    )
+    payload_traces = _traces(audit)
+    skill_names = [t["name"] for t in payload_traces if set(t.keys()) == {"name"}]
+    assert skill_names == ["weekly-report", "weekly-report"]
+
+
 def test_tool_trace_order_and_model_trace_last() -> None:
     traces = _traces(_merged())
     sources = [t["source"] for t in traces if "source" in t]
