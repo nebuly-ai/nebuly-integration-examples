@@ -35,7 +35,7 @@ cp .env.example .env
 | `NEBULY_ENDPOINT` | no | `https://backend.nebuly.com/event-ingestion/api/v3/events/trace_interaction` | Nebuly ingestion endpoint |
 | `COMPLIANCE_MAX_REQUESTS_PER_MINUTE` | no | `600` | Rate limit for Compliance API requests |
 | `ANONYMIZE` | no | `false` | Set to `true` to anonymize content in the Nebuly payload |
-| `SEND_SKILL_TRACES` | no | `false` | When `true`, `Skill` tool calls and `SKILL.md` path reads become `SkillTrace` payloads (plugin prefixes such as `marketing:brand-voice` are stripped to `brand-voice`). Optional `SKILL_TOOL_NAMES` lists extra tools treated like `Skill`. Requires event ingestion that accepts `SkillTrace`. |
+| `SEND_SKILL_TRACES` | no | `false` | When `true`, `Skill` tool calls become `SkillTrace` payloads. Names are kept as provided. Requires event ingestion that accepts `SkillTrace`. |
 | `SESSION_IDLE_MINUTES` | no | `30` | Minutes without a new prompt before a session interaction is considered closed |
 | `ENTRA_FETCH` | no | `false` | When `true`, pull Entra users from Microsoft Graph at startup (in memory). Requires `poetry install --with entra` and `AZURE_*` env vars. Mutually exclusive with `ENTRA_EXTRACT_PATH`. |
 | `ENTRA_EXTRACT_PATH` | no | — | Path to a pre-exported Entra JSON file from [microsoft_entra](../microsoft_entra/README.md). Mutually exclusive with `ENTRA_FETCH`. See [README_ENTRA_JOIN.md](README_ENTRA_JOIN.md). |

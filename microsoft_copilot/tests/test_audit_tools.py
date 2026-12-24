@@ -245,6 +245,13 @@ def test_bookkeeping_plugins_are_not_traces_but_stay_in_plugins_tag() -> None:
     assert {"Skill", "TaskCreate", "TaskUpdate"} <= set(plugins)
 
 
+def test_send_skill_traces_disabled_by_default(monkeypatch: Any) -> None:
+    monkeypatch.delenv("SEND_SKILL_TRACES", raising=False)
+    from copilot_sync.skills import send_skill_traces_enabled
+
+    assert send_skill_traces_enabled() is False
+
+
 def test_named_skill_plugin_becomes_skill_trace(monkeypatch: Any) -> None:
     monkeypatch.setenv("SEND_SKILL_TRACES", "true")
     audit = _record(

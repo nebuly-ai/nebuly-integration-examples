@@ -12,19 +12,8 @@ def send_skill_traces_enabled() -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _strip_plugin_prefix_only(stripped: str) -> str:
-    if ":" not in stripped:
-        return stripped
-    before, after = stripped.split(":", 1)
-    if " " in before or (after and after[0].isspace()):
-        return stripped
-    return after.strip()
-
-
-def normalize_skill_name(name: str, *, strip_plugin_prefix: bool = True) -> str | None:
+def normalize_skill_name(name: str) -> str | None:
     stripped = name.strip()
-    if strip_plugin_prefix:
-        stripped = _strip_plugin_prefix_only(stripped)
     if not stripped or len(stripped) > MAX_SKILL_NAME_LEN:
         return None
     return stripped

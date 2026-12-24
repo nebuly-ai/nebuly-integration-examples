@@ -164,6 +164,32 @@ def test_invalid_segments_fail_before_delivery(field: str, value: str) -> None:
         snapshot_to_payload(item, source=source, config=config(), context={})
 
 
+def test_agentcore_skill_tool_becomes_skill_trace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    source, item = snapshot(load())
+    skill = ToolCall(
+        "skill-span",
+        "skill-call",
+        "Skill",
+        item.start_ns,
+        item.start_ns,
+        {"skill": "marketing:brand-voice"},
+        "ok",
+        "OK",
+    )
+    payload = snapshot_to_payload(
+        replace(item, tools=(skill,)),
+        source=source,
+        config=config(),
+        context={},
+    )
+    skills = [trace for trace in payload["traces"] if set(trace.keys()) == {"name"}]
+    assert skills == [{"name": "marketing:brand-voice"}]
+    assert not any(trace.get("source") == "Skill" for trace in payload["traces"])
+
+
 def test_interaction_with_warnings_is_sent_with_what_could_be_read() -> None:
     source, item = snapshot(load())
     degraded = replace(

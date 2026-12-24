@@ -494,6 +494,13 @@ def test_tools_skills_tags_from_assistant() -> None:
     assert tags["conversation mode"] == "default"
 
 
+def test_send_skill_traces_disabled_by_default(monkeypatch: Any) -> None:
+    monkeypatch.delenv("SEND_SKILL_TRACES", raising=False)
+    from openai_compliance_sync.skills import send_skill_traces_enabled
+
+    assert send_skill_traces_enabled() is False
+
+
 def test_chat_payload_includes_skill_traces(monkeypatch: Any) -> None:
     monkeypatch.setenv("SEND_SKILL_TRACES", "true")
     records = [

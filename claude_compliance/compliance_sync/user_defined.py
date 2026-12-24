@@ -35,9 +35,9 @@ def build_tags(pair: Interaction) -> dict[str, str | None]:
 
 
 def build_traces(pair: Interaction) -> list[dict[str, Any]]:
-    from .converter import tool_retrieval_traces_from_messages  # noqa: PLC0415
+    from .converter import tool_traces_from_messages  # noqa: PLC0415
 
-    return tool_retrieval_traces_from_messages(
+    return tool_traces_from_messages(
         [pair.user_message, pair.assistant_message]
     )
 
@@ -74,7 +74,7 @@ def build_session_traces(
     _session: LocalSession | RemoteSession,
 ) -> list[dict[str, Any]]:
     from .converter import (  # noqa: PLC0415
-        tool_retrieval_traces_from_messages,
+        tool_traces_from_messages,
         truncate_text,
     )
     from .models import ChatMessage  # noqa: PLC0415
@@ -84,7 +84,7 @@ def build_session_traces(
     ]
 
     traces: list[dict[str, Any]] = list(
-        tool_retrieval_traces_from_messages(chat_messages)
+        tool_traces_from_messages(chat_messages)
     )
 
     model = "unknown"

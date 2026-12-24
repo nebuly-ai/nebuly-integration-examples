@@ -22,7 +22,6 @@ from langfuse_sync.skills import (
     skill_name_from_observation_metadata,
     skill_name_from_skill_tool_input,
     skill_names_from_tags,
-    skill_names_from_tool_io,
     skill_trace,
 )
 
@@ -345,10 +344,25 @@ def convert_observations_to_traces(
         obs_id = observation.get("id") or ""
 
         metadata_skill = _maybe_skill_from_metadata(observation)
+        obs_name = str(observation.get("name") or "")
+        is_skill_observation = obs_name == "Skill" and obs_type in {"TOOL", "SPAN"}
+        if is_skill_observation and send_skill_traces_enabled():
+            skill_name = skill_name_from_skill_tool_input(observation.get("input"))
+            if skill_name is not None:
+                payload = skill_trace(skill_name)
+                if payload is not None:
+                    traces.append(SkillTrace(name=payload["name"]))
+                    if (
+                        metadata_skill is not None
+                        and metadata_skill.name != payload["name"]
+                    ):
+                        traces.append(metadata_skill)
+                    continue
+
+        if metadata_skill is not None:
+            traces.append(metadata_skill)
 
         if obs_type in _SKIP_OBSERVATION_TYPES:
-            if metadata_skill is not None:
-                traces.append(metadata_skill)
             continue
 
         if obs_type == "SPAN" and obs_id in parents_with_children:
@@ -368,19 +382,6 @@ def convert_observations_to_traces(
             )
             continue
 
-        obs_name = str(observation.get("name") or "")
-        is_skill_observation = obs_name == "Skill" and obs_type in {"TOOL", "SPAN"}
-        if is_skill_observation and send_skill_traces_enabled():
-            skill_name = skill_name_from_skill_tool_input(observation.get("input"))
-            if skill_name is not None:
-                payload = skill_trace(skill_name)
-                if payload is not None:
-                    traces.append(SkillTrace(name=payload["name"]))
-                    continue
-            if metadata_skill is not None:
-                traces.append(metadata_skill)
-                continue
-
         if obs_type in {"RETRIEVER", "TOOL"} or (
             obs_type == "SPAN"
             and obs_id not in parents_with_children
@@ -396,23 +397,7 @@ def convert_observations_to_traces(
                     outputs=[_stringify(observation.get("output"))],
                 )
             )
-            if metadata_skill is not None:
-                traces.append(metadata_skill)
-            if send_skill_traces_enabled() and obs_type == "TOOL":
-                existing = {
-                    item.name for item in traces if isinstance(item, SkillTrace)
-                }
-                for name in skill_names_from_tool_io(
-                    obs_name, observation.get("input")
-                ):
-                    if name in existing:
-                        continue
-                    traces.append(SkillTrace(name=name))
-                    existing.add(name)
             continue
-
-        if metadata_skill is not None:
-            traces.append(metadata_skill)
 
         if obs_type == "GENERATION" or observation.get("model") is not None:
             input_tokens, output_tokens = _observation_token_counts(observation)

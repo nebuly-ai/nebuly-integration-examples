@@ -10,7 +10,7 @@ from compliance_sync.converter import (
     build_message_pairs,
     extract_text_content,
     pair_to_payload,
-    tool_retrieval_traces_from_messages,
+    tool_traces_from_messages,
 )
 from compliance_sync.models import (
     ChatMessage,
@@ -184,8 +184,8 @@ def test_skill_tool_emits_skill_trace_without_result(monkeypatch: Any) -> None:
             ),
         ],
     )
-    traces = tool_retrieval_traces_from_messages([assistant])
-    assert traces == [{"name": "research"}]
+    traces = tool_traces_from_messages([assistant])
+    assert traces == [{"name": "my-plugin:research"}]
 
 
 def test_skill_tool_without_parseable_input_stays_absent(monkeypatch: Any) -> None:
@@ -203,7 +203,7 @@ def test_skill_tool_without_parseable_input_stays_absent(monkeypatch: Any) -> No
             ),
         ],
     )
-    assert tool_retrieval_traces_from_messages([assistant]) == []
+    assert tool_traces_from_messages([assistant]) == []
 
 
 def test_truncation_at_8000_chars() -> None:

@@ -22,20 +22,3 @@ def skill_trace(name: str) -> dict[str, str] | None:
     if normalized is None:
         return None
     return {"name": normalized}
-
-
-def skill_traces_from_names(names: list[str]) -> list[dict[str, str]]:
-    if not send_skill_traces_enabled():
-        return []
-    traces: list[dict[str, str]] = []
-    seen: set[str] = set()
-    for name in names:
-        payload = skill_trace(name)
-        if payload is None:
-            continue
-        key = payload["name"]
-        if key in seen:
-            continue
-        seen.add(key)
-        traces.append(payload)
-    return traces

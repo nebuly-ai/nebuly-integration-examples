@@ -198,3 +198,85 @@ def test_skill_tag_becomes_skill_trace(monkeypatch: Any) -> None:
     assert interaction is not None
     skills = [t for t in interaction.traces if isinstance(t, SkillTrace)]
     assert [s.name for s in skills] == ["Brand check"]
+
+
+def test_skill_traces_disabled_by_default(monkeypatch: Any) -> None:
+    monkeypatch.delenv("SEND_SKILL_TRACES", raising=False)
+    from langfuse_sync.skills import send_skill_traces_enabled
+
+    assert send_skill_traces_enabled() is False
+
+
+def test_skill_tool_keeps_colon_in_the_name(monkeypatch: Any) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    observations: list[LangfuseObservation] = [
+        {
+            "id": "s1",
+            "type": "TOOL",
+            "name": "Skill",
+            "input": {"skill": "marketing:brand-voice"},
+            "output": "ok",
+        }
+    ]
+    traces = convert_observations_to_traces(observations)
+    skills = [t for t in traces if isinstance(t, SkillTrace)]
+    assert [s.name for s in skills] == ["marketing:brand-voice"]
+
+
+def test_skill_span_with_children_is_detected(monkeypatch: Any) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    observations: list[LangfuseObservation] = [
+        {
+            "id": "parent",
+            "type": "SPAN",
+            "name": "Skill",
+            "input": {"skill": "weekly-report"},
+            "output": "done",
+        },
+        {
+            "id": "child",
+            "type": "GENERATION",
+            "name": "llm",
+            "parentObservationId": "parent",
+            "model": "gpt",
+            "input": "hi",
+            "output": "bye",
+        },
+    ]
+    traces = convert_observations_to_traces(observations)
+    skills = [t for t in traces if isinstance(t, SkillTrace)]
+    assert [s.name for s in skills] == ["weekly-report"]
+
+
+def test_metadata_skill_on_embedding_is_detected(monkeypatch: Any) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    observations: list[LangfuseObservation] = [
+        {
+            "id": "e1",
+            "type": "EMBEDDING",
+            "name": "embed",
+            "input": "text",
+            "metadata": {"skill": "embed-skill"},
+        }
+    ]
+    traces = convert_observations_to_traces(observations)
+    skills = [t for t in traces if isinstance(t, SkillTrace)]
+    assert [s.name for s in skills] == ["embed-skill"]
+    assert any(isinstance(t, EmbeddingTrace) for t in traces)
+
+
+def test_unreadable_skill_tool_stays_retrieval(monkeypatch: Any) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    observations: list[LangfuseObservation] = [
+        {
+            "id": "s1",
+            "type": "TOOL",
+            "name": "Skill",
+            "input": "not-json",
+            "output": "ok",
+        }
+    ]
+    traces = convert_observations_to_traces(observations)
+    assert [t for t in traces if isinstance(t, SkillTrace)] == []
+    retrievals = [t for t in traces if isinstance(t, RetrievalTrace)]
+    assert retrievals[0].source == "Skill"
