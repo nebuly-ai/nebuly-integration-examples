@@ -15,6 +15,11 @@ from .models import (
     ToolResultContent,
     ToolUseContent,
 )
+from .skills import (
+    send_skill_traces_enabled,
+    skill_name_from_skill_tool_input,
+    skill_trace,
+)
 
 MAX_CONTENT_CHARS = 8000
 
@@ -42,7 +47,7 @@ def _tool_result_text(block: ToolResultContent) -> str:
     return "\n".join(part.text for part in block.content if part.text)
 
 
-def tool_retrieval_traces_from_messages(  # noqa: C901, PLR0912
+def tool_traces_from_messages(  # noqa: C901, PLR0912
     messages: list[ChatMessage],
 ) -> list[dict[str, Any]]:
     tool_uses: list[ToolUseContent] = []
@@ -69,6 +74,15 @@ def tool_retrieval_traces_from_messages(  # noqa: C901, PLR0912
     traces: list[dict[str, Any]] = []
 
     for tool_use in tool_uses:
+        if send_skill_traces_enabled() and tool_use.name == "Skill":
+            skill_name = skill_name_from_skill_tool_input(
+                tool_use.input, truncated=tool_use.truncated
+            )
+            if skill_name is not None:
+                payload = skill_trace(skill_name)
+                if payload is not None:
+                    traces.append(payload)
+                    continue
         tool_id = tool_use.id
         result_text: str | None = None
         if tool_id and tool_id in results_by_id:

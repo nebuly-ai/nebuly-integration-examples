@@ -55,6 +55,7 @@ cp .env.example .env
 | `NEBULY_ENDPOINT` | no | Nebuly production ingestion URL | Nebuly ingestion endpoint |
 | `COMPLIANCE_MAX_REQUESTS_PER_MINUTE` | no | `100` | Client-side throttle. OpenAI documents **100 requests per minute per workspace, per HTTP method and route** (listing is a separate bucket from download). Lower this if other jobs read the same workspace. 429 responses are retried honouring `Retry-After`. |
 | `ANONYMIZE` | no | `false` | When `true`, sets `anonymize` on the Nebuly payload |
+| `SEND_SKILL_TRACES` | no | `false` | When `true`, each assistant message skill in Compliance logs becomes a `SkillTrace` in the Nebuly payload. Names are kept as provided. Requires Nebuly event ingestion that accepts `SkillTrace` (see [trace interaction API](https://docs.nebuly.com/tracking/api-reference/events/post-events-interaction-with-trace-v2)). |
 | `CSV_EXPORT` | no | `false` | Write interactions to a CSV file instead of POSTing to Nebuly |
 | `CSV_EXPORT_PATH` | no | `./interactions.csv` | CSV output file used when `CSV_EXPORT=true` |
 | `INTERACTION_IDLE_MINUTES` | no | `30` | Close open chat/Codex turns after this idle window |

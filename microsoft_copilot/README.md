@@ -40,6 +40,7 @@ cp .env.example .env
 | `COPILOT_SKU`                   | no       | `639dec6b-bb19-468b-871c-c5c441c4b0cb`                                       | Microsoft 365 Copilot SKU GUID, or a comma-separated list (see below) |
 | `GRAPH_MAX_REQUESTS_PER_MINUTE` | no       | `1800`                                                                       | Rate limit for Graph interaction requests                |
 | `ANONYMIZE`                     | no       | `false`                                                                      | Set to `true` to anonymize content in the Nebuly payload |
+| `SEND_SKILL_TRACES`             | no       | `false`                                                                      | When `true`, named Microsoft 365 Copilot skill plugin invocations (`skill/<name>`) become `SkillTrace` payloads. A bare `Skill` entry without a name sends no skill trace. Requires event ingestion that accepts `SkillTrace`. |
 | `COPILOT_SETTLE_LAG_SECONDS`    | no       | `60`                                                                         | Hold back tail turns until Graph data settles            |
 | `AUDIT_ENRICHMENT`              | no       | `false`                                                                      | Enrich turns from Purview Copilot audit logs (opt-in)    |
 | `AUDIT_SETTLE_LAG_SECONDS`      | no       | `7200`                                                                       | Extra tail hold-back while audit records arrive (~60–90 min) |
@@ -168,6 +169,7 @@ The same profile fields also fill Nebuly's `team`, `market` and `tenure` interac
 - **Deleted users:** Their interactions are missed, because only currently licensed users are enumerated.
 - **Audit-only hosts:** Surfaces that appear only in Purview audit (PowerPoint, OneNote, Notebooks, Edge and similar) and Facilitator (`TeamCopilotInteraction`) are not ingested.
 - **No per-trace token/cost metrics:** Licensed Microsoft 365 Copilot has no per-interaction usage or cost data in Graph (or elsewhere at trace level). Copilot credits for metered experiences (for example Copilot Studio, PAYG chat) have so far been available as daily per-user or per-agent aggregates; a beta Cost Management API now exposes per-session Copilot credits, but this sync does not use it. Without audit enrichment, the sync sends retrieval (grounding) traces only. With `AUDIT_ENRICHMENT=true`, tool call traces are added (without inputs or outputs) and an LLM trace is added only when Purview provides `ModelName`.
+- **Skill plugin names:** Purview often lists `Skill` in `plugins` without a name. `SEND_SKILL_TRACES` only emits a skill trace for `skill/<name>` entries.
 - **Audit latency:** Copilot audit records often land 60–90 minutes after the interaction; use `AUDIT_SETTLE_LAG_SECONDS` (default 2h) on tail syncs.
 - **Graph throttling:** Microsoft documents a limit of 30 requests per second per app per tenant. The default `GRAPH_MAX_REQUESTS_PER_MINUTE=1800` matches that ceiling; parallel sync jobs against the same tenant may receive HTTP 429 responses.
 

@@ -92,6 +92,38 @@ def _model_traces(
     return traces
 
 
+def _interaction_tool_traces(
+    interaction: InteractionSnapshot,
+) -> list[dict[str, Any]]:
+    from bedrock_sync.shared.skills import (  # noqa: PLC0415
+        send_skill_traces_enabled,
+        skill_name_from_tool_input,
+        skill_trace_dict,
+    )
+
+    traces: list[dict[str, Any]] = []
+    for tool in sorted(
+        interaction.tools, key=lambda item: (item.start_ns, item.span_id)
+    ):
+        if tool.name == "Skill" and send_skill_traces_enabled():
+            skill_name = skill_name_from_tool_input(tool.input)
+            if skill_name is not None:
+                payload = skill_trace_dict(skill_name)
+                if payload is not None:
+                    traces.append(payload)
+                    continue
+        traces.append(
+            {
+                "source": tool.name,
+                "input": user_defined.truncate(_tool_text(tool.input)),
+                "outputs": []
+                if tool.output is None
+                else [user_defined.truncate(_tool_text(tool.output))],
+            }
+        )
+    return traces
+
+
 def _tool_text(value: object) -> str:
     if isinstance(value, str):
         return value
@@ -147,18 +179,7 @@ def snapshot_to_payload(
     ):
         raise ValueError("Segments must be nonblank strings or None")
     traces = _model_traces(interaction)
-    traces.extend(
-        {
-            "source": tool.name,
-            "input": user_defined.truncate(_tool_text(tool.input)),
-            "outputs": []
-            if tool.output is None
-            else [user_defined.truncate(_tool_text(tool.output))],
-        }
-        for tool in sorted(
-            interaction.tools, key=lambda tool: (tool.start_ns, tool.span_id)
-        )
-    )
+    traces.extend(_interaction_tool_traces(interaction))
     traces = user_defined.customize_traces(interaction, traces, context)
     return {
         "interaction": {

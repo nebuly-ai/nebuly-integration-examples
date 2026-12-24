@@ -15,6 +15,14 @@ from langfuse_sync.models import (
     LangfuseTrace,
     LLMTrace,
     RetrievalTrace,
+    SkillTrace,
+)
+from langfuse_sync.skills import (
+    send_skill_traces_enabled,
+    skill_name_from_observation_metadata,
+    skill_name_from_skill_tool_input,
+    skill_names_from_tags,
+    skill_trace,
 )
 
 _VALID_ROLES = frozenset({"system", "user", "assistant", "tool"})
@@ -310,23 +318,65 @@ def _sorted_observations(
     )
 
 
+def _maybe_skill_from_metadata(observation: LangfuseObservation) -> SkillTrace | None:
+    if not send_skill_traces_enabled():
+        return None
+    skill_name = skill_name_from_observation_metadata(observation.get("metadata"))
+    if skill_name is None:
+        return None
+    payload = skill_trace(skill_name)
+    if payload is None:
+        return None
+    return SkillTrace(name=payload["name"])
+
+
 def convert_observations_to_traces(
     observations: list[LangfuseObservation],
-) -> list[RetrievalTrace | LLMTrace | EmbeddingTrace]:
+) -> list[RetrievalTrace | LLMTrace | EmbeddingTrace | SkillTrace]:
     if not observations:
         return []
 
     parents_with_children = _child_observation_ids(observations)
-    traces: list[RetrievalTrace | LLMTrace | EmbeddingTrace] = []
+    traces: list[RetrievalTrace | LLMTrace | EmbeddingTrace | SkillTrace] = []
 
     for observation in _sorted_observations(observations):
         obs_type = (observation.get("type") or "").upper()
         obs_id = observation.get("id") or ""
 
+        metadata_skill = _maybe_skill_from_metadata(observation)
+        obs_name = str(observation.get("name") or "")
+        is_skill_observation = obs_name == "Skill" and obs_type in {"TOOL", "SPAN"}
+        if is_skill_observation and send_skill_traces_enabled():
+            skill_name = skill_name_from_skill_tool_input(observation.get("input"))
+            if skill_name is not None:
+                payload = skill_trace(skill_name)
+                if payload is not None:
+                    traces.append(SkillTrace(name=payload["name"]))
+                    if (
+                        metadata_skill is not None
+                        and metadata_skill.name != payload["name"]
+                    ):
+                        traces.append(metadata_skill)
+                    continue
+
+        if metadata_skill is not None:
+            traces.append(metadata_skill)
+
         if obs_type in _SKIP_OBSERVATION_TYPES:
             continue
 
-        if obs_type == "SPAN" and obs_id in parents_with_children:
+        # An unreadable Skill SPAN with children still becomes a retrieval
+        # trace: the parent-SPAN skip would otherwise drop it entirely.
+        unreadable_skill_span = (
+            is_skill_observation
+            and send_skill_traces_enabled()
+            and obs_type == "SPAN"
+        )
+        if (
+            obs_type == "SPAN"
+            and obs_id in parents_with_children
+            and not unreadable_skill_span
+        ):
             continue
 
         if obs_type == "EMBEDDING":
@@ -343,10 +393,14 @@ def convert_observations_to_traces(
             )
             continue
 
-        if obs_type in {"RETRIEVER", "TOOL"} or (
-            obs_type == "SPAN"
-            and obs_id not in parents_with_children
-            and _stringify(observation.get("output")).strip()
+        if (
+            obs_type in {"RETRIEVER", "TOOL"}
+            or unreadable_skill_span
+            or (
+                obs_type == "SPAN"
+                and obs_id not in parents_with_children
+                and _stringify(observation.get("output")).strip()
+            )
         ):
             traces.append(
                 RetrievalTrace(
@@ -403,6 +457,15 @@ def interaction_from_langfuse_trace(
     if not input_text and not output_text:
         return None
 
+    traces = convert_observations_to_traces(observations)
+    if send_skill_traces_enabled():
+        existing = {item.name for item in traces if isinstance(item, SkillTrace)}
+        for name in skill_names_from_tags(trace.get("tags")):
+            if name in existing:
+                continue
+            traces.append(SkillTrace(name=name))
+            existing.add(name)
+
     return Interaction(
         conversation_id=str(session_id),
         input=input_text,
@@ -414,5 +477,5 @@ def interaction_from_langfuse_trace(
             **_flatten_metadata(trace.get("metadata")),
             **_langfuse_tags_to_dict(trace.get("tags")),
         },
-        traces=convert_observations_to_traces(observations),
+        traces=traces,
     )

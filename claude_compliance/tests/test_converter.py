@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 from unittest.mock import patch
 
 from compliance_sync import user_defined
@@ -10,6 +10,7 @@ from compliance_sync.converter import (
     build_message_pairs,
     extract_text_content,
     pair_to_payload,
+    tool_traces_from_messages,
 )
 from compliance_sync.models import (
     ChatMessage,
@@ -166,6 +167,43 @@ def test_retrieval_trace_null_id_fallback() -> None:
     traces = user_defined.build_traces(pair)
     assert traces[0]["source"] == "bash"
     assert traces[0]["outputs"] == ["ok"]
+
+
+def test_skill_tool_emits_skill_trace_without_result(monkeypatch: Any) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    assistant = ChatMessage(
+        id="a1",
+        role="assistant",
+        created_at=datetime(2025, 2, 1, 10, 2, tzinfo=UTC),
+        content=[
+            ToolUseContent(
+                type="tool_use",
+                id="t1",
+                name="Skill",
+                input='{"skill": "my-plugin:research"}',
+            ),
+        ],
+    )
+    traces = tool_traces_from_messages([assistant])
+    assert traces == [{"name": "my-plugin:research"}]
+
+
+def test_skill_tool_without_parseable_input_stays_absent(monkeypatch: Any) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    assistant = ChatMessage(
+        id="a1",
+        role="assistant",
+        created_at=datetime(2025, 2, 1, 10, 2, tzinfo=UTC),
+        content=[
+            ToolUseContent(
+                type="tool_use",
+                id="t1",
+                name="Skill",
+                input="not-json",
+            ),
+        ],
+    )
+    assert tool_traces_from_messages([assistant]) == []
 
 
 def test_truncation_at_8000_chars() -> None:

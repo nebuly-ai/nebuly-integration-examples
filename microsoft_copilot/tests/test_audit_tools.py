@@ -245,7 +245,15 @@ def test_bookkeeping_plugins_are_not_traces_but_stay_in_plugins_tag() -> None:
     assert {"Skill", "TaskCreate", "TaskUpdate"} <= set(plugins)
 
 
-def test_named_skill_plugin_becomes_skill_trace() -> None:
+def test_send_skill_traces_disabled_by_default(monkeypatch: Any) -> None:
+    monkeypatch.delenv("SEND_SKILL_TRACES", raising=False)
+    from copilot_sync.skills import send_skill_traces_enabled
+
+    assert send_skill_traces_enabled() is False
+
+
+def test_named_skill_plugin_becomes_skill_trace(monkeypatch: Any) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
     audit = _record(
         "skills",
         "2026-01-15T10:00:00Z",
@@ -253,12 +261,29 @@ def test_named_skill_plugin_becomes_skill_trace() -> None:
         plugins=["Skill:weekly-report", "Skill/other-skill", "Skill"],
         resources=[],
     )
-    by_source = _retrieval(_traces(audit))
-    assert by_source["skill/weekly-report"] == [
-        {"source": "skill/weekly-report", "input": "", "outputs": []},
-    ]
-    assert "skill/other-skill" in by_source
-    assert len([s for s in by_source if s.startswith("skill/")]) == 2
+    payload_traces = _traces(audit)
+    skill_names = {t["name"] for t in payload_traces if set(t.keys()) == {"name"}}
+    assert skill_names == {"weekly-report", "other-skill"}
+    assert not any(t.get("source", "").startswith("skill/") for t in payload_traces)
+
+
+def test_repeated_skill_invocations_each_emit_a_trace(monkeypatch: Any) -> None:
+    monkeypatch.setenv("SEND_SKILL_TRACES", "true")
+    audit = _record(
+        "skills-repeat",
+        "2026-01-15T10:00:00Z",
+        ["p1"],
+        plugins=[],
+        resources=[
+            _resource("aev1.skill-1", "skill/weekly-report", "approvalRequested"),
+            _resource("aev1.skill-1", "skill/weekly-report", "approvalGrantedOnce"),
+            _resource("aev1.skill-2", "skill/weekly-report", "approvalRequested"),
+            _resource("aev1.skill-2", "skill/weekly-report", "approvalGrantedOnce"),
+        ],
+    )
+    payload_traces = _traces(audit)
+    skill_names = [t["name"] for t in payload_traces if set(t.keys()) == {"name"}]
+    assert skill_names == ["weekly-report", "weekly-report"]
 
 
 def test_tool_trace_order_and_model_trace_last() -> None:

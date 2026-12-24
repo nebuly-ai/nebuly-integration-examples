@@ -68,6 +68,24 @@ def build_chat_tags(interaction: AssembledInteraction) -> dict[str, str]:
     return _drop_none_tags(tags)
 
 
+def _chat_skill_traces(interaction: AssembledInteraction) -> list[dict[str, Any]]:
+    from .skills import send_skill_traces_enabled, skill_trace  # noqa: PLC0415
+
+    if not send_skill_traces_enabled():
+        return []
+    traces: list[dict[str, Any]] = []
+    for record in interaction.assistants:
+        author = record.message.author
+        if author is None:
+            continue
+        names = list(author.skills_used_names)
+        for raw_name in names:
+            payload = skill_trace(raw_name)
+            if payload is not None:
+                traces.append(payload)
+    return traces
+
+
 def build_chat_traces(
     interaction: AssembledInteraction,
     retrieval_traces: list[dict[str, Any]],
@@ -75,6 +93,7 @@ def build_chat_traces(
     from .chat_converter import truncate_text, user_text  # noqa: PLC0415
 
     traces: list[dict[str, Any]] = list(retrieval_traces)
+    traces.extend(_chat_skill_traces(interaction))
     traces.append(
         {
             "model": interaction.llm_model,
