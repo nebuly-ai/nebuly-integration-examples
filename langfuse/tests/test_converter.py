@@ -136,6 +136,20 @@ def test_nested_generation_emitted() -> None:
         ({"input_cache_read": 0, "input_cache_creation": 7}, 0, 7),
         ({"cache_read_input_tokens": 3, "cache_creation_input_tokens": 8}, 3, 8),
         ({"cached_content_token_count": 6, "cache_write_tokens": 9}, 6, 9),
+        ({"cache_write_input_tokens": 4}, None, 4),
+        ({"input_cache_write": 5}, None, 5),
+        ({"input_priority_cache_read": 0}, 0, None),
+        ({"input_flex_cache_read": 6}, 6, None),
+        ({"input_priority_cache_creation": 7}, None, 7),
+        ({"input_flex_cache_creation": 0}, None, 0),
+        ({"input_priority_cache_read": 3, "input_cache_read": 4}, None, None),
+        ({"input_flex_cache_creation": 2, "input_cache_write": 0}, None, None),
+        (
+            {"input_priority_cache_creation": 2, "input_cache_creation_1h": 1},
+            None,
+            None,
+        ),
+        ({"input_other_cache_read": 9, "input_other_cache_creation": 9}, None, None),
         ({"input_cache_write": 3, "cache_write_input_tokens": 3}, None, 3),
         ({"input_cached_tokens": 2, "cache_read_input_tokens": 2}, 2, None),
         (
@@ -185,6 +199,37 @@ def test_generation_forwards_only_reported_cache_counts(
     assert payload["input_tokens"] == 3
     assert payload["output_tokens"] == 2
     assert payload["cost"] == 0
+
+
+@pytest.mark.parametrize("details", ["invalid", [{"input_cached_tokens": 7}]])
+def test_malformed_usage_details_preserve_fallback_usage_and_other_traces(
+    details: object,
+) -> None:
+    malformed = cast(
+        LangfuseObservation,
+        {
+            "type": "GENERATION",
+            "usageDetails": details,
+            "usage": {"input": 8, "output": 3, "input_cached_tokens": 4},
+            "calculatedTotalCost": 0.000012,
+        },
+    )
+    valid: LangfuseObservation = {
+        "type": "GENERATION",
+        "usageDetails": {"input_cached_tokens": 5},
+    }
+
+    first, second = convert_observations_to_traces([malformed, valid])
+
+    assert isinstance(first, LLMTrace)
+    assert isinstance(second, LLMTrace)
+    payload = first.to_dict()
+    assert payload["input_tokens"] == 8
+    assert payload["output_tokens"] == 3
+    assert payload["cost"] == 12
+    assert payload["cache_read_input_tokens"] is None
+    assert payload["cache_write_input_tokens"] is None
+    assert second.to_dict()["cache_read_input_tokens"] == 5
 
 
 @pytest.mark.parametrize(

@@ -86,10 +86,12 @@ Each LLM trace carries two optional measurements from its observation's `usageDe
 
 | Nebuly field | Accepted Langfuse keys |
 | --- | --- |
-| `cache_read_input_tokens` | `input_cached_tokens`, `input_cache_read`, `cache_read_input_tokens`, `cached_content_token_count` |
-| `cache_write_input_tokens` | `input_cache_write_tokens`, `input_cache_creation`, `cache_creation_input_tokens`, `cache_write_tokens`, `input_cache_write`, `cache_write_input_tokens` |
+| `cache_read_input_tokens` | `input_cached_tokens`, `input_cache_read`, `input_priority_cache_read`, `input_flex_cache_read`, `cache_read_input_tokens`, `cached_content_token_count` |
+| `cache_write_input_tokens` | `input_cache_write_tokens`, `input_cache_creation`, `input_priority_cache_creation`, `input_flex_cache_creation`, `cache_creation_input_tokens`, `cache_write_tokens`, `input_cache_write`, `cache_write_input_tokens` |
 
 Each count accepts non-negative integers, including zero. Matching aliases count once. If valid aliases disagree, the sync logs a warning and sends `null` for that count. Missing or invalid counts also yield `null`. Input tokens, output tokens and total cost keep their existing values.
+
+If `usageDetails` is missing or malformed, the sync sends both cache counts as `null`. It still reads ordinary input and output totals from `usage` and keeps the supplied cost.
 
 Langfuse can subtract writes with a specific lifetime from the generic write count, leaving zero or a partial count. The sync sends `cache_write_input_tokens: null` when any of `input_cache_creation_5m`, `input_cache_creation_1h`, `input_ephemeral_5m_input_tokens`, `input_ephemeral_1h_input_tokens`, `input_cache_write_30m_tokens` or `input_cache_write_12h_tokens` contains a positive integer. It never sums or forwards these lifetime counts. Zero and invalid lifetime values leave a valid write count unchanged.
 

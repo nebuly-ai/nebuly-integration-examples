@@ -23,12 +23,16 @@ logger = logging.getLogger(__name__)
 _CACHE_READ_KEYS = (
     "input_cached_tokens",
     "input_cache_read",
+    "input_priority_cache_read",
+    "input_flex_cache_read",
     "cache_read_input_tokens",
     "cached_content_token_count",
 )
 _CACHE_WRITE_KEYS = (
     "input_cache_write_tokens",
     "input_cache_creation",
+    "input_priority_cache_creation",
+    "input_flex_cache_creation",
     "cache_creation_input_tokens",
     "cache_write_tokens",
     "input_cache_write",
@@ -304,10 +308,15 @@ def _observation_cost_micro_dollars(observation: LangfuseObservation) -> int | N
     return None
 
 
+def _usage_details(observation: LangfuseObservation) -> dict[str, int | None]:
+    details = observation.get("usageDetails")
+    return details if isinstance(details, dict) else {}
+
+
 def _observation_token_counts(
     observation: LangfuseObservation,
 ) -> tuple[int | None, int | None]:
-    usage = observation.get("usageDetails") or {}
+    usage = _usage_details(observation)
     fallback = observation.get("usage") or {}
     input_tokens = usage.get("input")
     if input_tokens is None:
@@ -319,7 +328,7 @@ def _observation_token_counts(
 
 
 def _cache_values(observation: LangfuseObservation, keys: tuple[str, ...]) -> set[int]:
-    details = observation.get("usageDetails") or {}
+    details = _usage_details(observation)
     return {
         value
         for key in keys
