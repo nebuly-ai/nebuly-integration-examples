@@ -152,6 +152,12 @@ def test_nested_generation_emitted() -> None:
         ({"input_cached_tokens": 4, "input_cache_write_tokens": -1}, 4, None),
         ({"input_cached_tokens": "12", "input_cache_write_tokens": 7.0}, None, None),
         ({"input_cache_creation_5m": 21}, None, None),
+        ({"input_cache_creation_5m": 0, "input_cache_creation": 0}, None, 0),
+        ({"input_cache_creation_1h": 0, "input_cache_creation": 8}, None, 8),
+        ({"input_cache_creation_5m": True, "input_cache_creation": 8}, None, 8),
+        ({"input_cache_creation_5m": 1.0, "input_cache_creation": 8}, None, 8),
+        ({"input_cache_creation_5m": "1", "input_cache_creation": 8}, None, 8),
+        ({"input_cache_creation_5m": -1, "input_cache_creation": 8}, None, 8),
     ],
 )
 def test_generation_forwards_only_reported_cache_counts(
@@ -179,6 +185,49 @@ def test_generation_forwards_only_reported_cache_counts(
     assert payload["input_tokens"] == 3
     assert payload["output_tokens"] == 2
     assert payload["cost"] == 0
+
+
+@pytest.mark.parametrize(
+    "lifetime_key",
+    [
+        "input_cache_creation_5m",
+        "input_cache_creation_1h",
+        "input_ephemeral_5m_input_tokens",
+        "input_ephemeral_1h_input_tokens",
+        "input_cache_write_30m_tokens",
+        "input_cache_write_12h_tokens",
+    ],
+)
+@pytest.mark.parametrize(
+    ("write_key", "remainder"),
+    [("input_cache_creation", 0), ("input_cache_write_tokens", 3)],
+)
+def test_positive_lifetime_writes_make_the_generic_count_ambiguous(
+    lifetime_key: str, write_key: str, remainder: int
+) -> None:
+    observation: LangfuseObservation = {
+        "type": "GENERATION",
+        "model": "example",
+        "usageDetails": {
+            "input": 31,
+            "output": 2,
+            "input_cached_tokens": 9,
+            write_key: remainder,
+            lifetime_key: 14,
+        },
+        "calculatedTotalCost": 0.000012,
+    }
+
+    [trace] = convert_observations_to_traces([observation])
+
+    assert isinstance(trace, LLMTrace)
+    payload = trace.to_dict()
+    assert payload["cache_write_input_tokens"] is None
+    assert lifetime_key not in payload
+    assert payload["cache_read_input_tokens"] == 9
+    assert payload["input_tokens"] == 31
+    assert payload["output_tokens"] == 2
+    assert payload["cost"] == 12
 
 
 def test_cache_counts_stay_on_the_original_generation() -> None:

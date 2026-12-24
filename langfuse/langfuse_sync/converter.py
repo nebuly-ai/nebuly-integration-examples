@@ -34,6 +34,14 @@ _CACHE_WRITE_KEYS = (
     "input_cache_write",
     "cache_write_input_tokens",
 )
+_CACHE_WRITE_LIFETIME_KEYS = (
+    "input_cache_creation_5m",
+    "input_cache_creation_1h",
+    "input_ephemeral_5m_input_tokens",
+    "input_ephemeral_1h_input_tokens",
+    "input_cache_write_30m_tokens",
+    "input_cache_write_12h_tokens",
+)
 _VALID_ROLES = frozenset({"system", "user", "assistant", "tool"})
 _ROLE_ALIASES: dict[str, str] = {
     "system_message": "system",
@@ -310,22 +318,33 @@ def _observation_token_counts(
     return input_tokens, output_tokens
 
 
-def _cache_count(
-    observation: LangfuseObservation, aliases: tuple[str, ...]
-) -> int | None:
-    """Aliases can report the same bucket. Distinct values are ambiguous."""
+def _cache_values(observation: LangfuseObservation, keys: tuple[str, ...]) -> set[int]:
     details = observation.get("usageDetails") or {}
-    values = {
+    return {
         value
-        for key in aliases
+        for key in keys
         if isinstance(value := details.get(key), int)
         and not isinstance(value, bool)
         and value >= 0
     }
+
+
+def _cache_count(
+    observation: LangfuseObservation, aliases: tuple[str, ...]
+) -> int | None:
+    """Aliases can report the same bucket. Distinct values are ambiguous."""
+    values = _cache_values(observation, aliases)
     if len(values) > 1:
         logger.warning("Conflicting Langfuse usage aliases for %s", aliases[0])
         return None
     return next(iter(values), None)
+
+
+def _cache_write_count(observation: LangfuseObservation) -> int | None:
+    # Langfuse can subtract lifetime buckets from the generic write count.
+    if any(_cache_values(observation, _CACHE_WRITE_LIFETIME_KEYS)):
+        return None
+    return _cache_count(observation, _CACHE_WRITE_KEYS)
 
 
 def _child_observation_ids(observations: list[LangfuseObservation]) -> set[str]:
@@ -409,9 +428,7 @@ def convert_observations_to_traces(
                     output_tokens=output_tokens,
                     cost=_observation_cost_micro_dollars(observation),
                     cache_read_input_tokens=_cache_count(observation, _CACHE_READ_KEYS),
-                    cache_write_input_tokens=_cache_count(
-                        observation, _CACHE_WRITE_KEYS
-                    ),
+                    cache_write_input_tokens=_cache_write_count(observation),
                 )
             )
 

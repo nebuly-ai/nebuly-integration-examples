@@ -91,6 +91,8 @@ Each LLM trace carries two optional measurements from its observation's `usageDe
 
 Each count accepts non-negative integers, including zero. Matching aliases count once. If valid aliases disagree, the sync logs a warning and sends `null` for that count. Missing or invalid counts also yield `null`. Input tokens, output tokens and total cost keep their existing values.
 
+Langfuse can subtract writes with a specific lifetime from the generic write count, leaving zero or a partial count. The sync sends `cache_write_input_tokens: null` when any of `input_cache_creation_5m`, `input_cache_creation_1h`, `input_ephemeral_5m_input_tokens`, `input_ephemeral_1h_input_tokens`, `input_cache_write_30m_tokens` or `input_cache_write_12h_tokens` contains a positive integer. It never sums or forwards these lifetime counts. Zero and invalid lifetime values leave a valid write count unchanged.
+
 ## Known limitations
 
 - **Trace updates after settle lag:** Langfuse v3 has no trace `updatedAt`; late changes are not re-sent. Increase `LANGFUSE_SETTLE_LAG_SECONDS` for long runs.
