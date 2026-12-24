@@ -1,9 +1,31 @@
 from __future__ import annotations
 
 from datetime import datetime  # noqa: TC003
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    AliasPath,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
+)
+
+
+def _optional_count(value: object, handler: ValidatorFunctionWrapHandler) -> int | None:
+    """Discard malformed cache telemetry without dropping the interaction."""
+    try:
+        count: int | None = handler(value)
+    except ValidationError:
+        return None
+    return count
+
+
+_ReportedCount = Annotated[
+    int, Field(strict=True, ge=0), WrapValidator(_optional_count)
+]
 
 
 class LogFile(BaseModel):
@@ -68,6 +90,11 @@ class ChatMessagePayload(BaseModel):
     created_at: datetime | None = None
     author: MessageAuthor | None = None
     content: MessageContent | None = None
+    reported_cache_reads: _ReportedCount | None = Field(
+        default=None,
+        validation_alias=AliasPath("token_usage", "cached_input_tokens"),
+        exclude=True,
+    )
 
 
 class ConversationMessageRecord(BaseModel):
@@ -86,7 +113,11 @@ class TokenUsage(BaseModel):
 
     input_tokens: int | None = None
     output_tokens: int | None = None
-    cached_input_tokens: int | None = None
+    # Keep the original coercion for input totals, but forward only strict counts.
+    cached_input_tokens: Annotated[int, WrapValidator(_optional_count)] | None = None
+    reported_cache_reads: _ReportedCount | None = Field(
+        default=None, validation_alias=AliasPath("cached_input_tokens"), exclude=True
+    )
     uncached_input_tokens: int | None = None
     reasoning_output_tokens: int | None = None
 

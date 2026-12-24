@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from openai_compliance_sync.chat_converter import (
     AssembledInteraction,
     app_calls_to_traces,
@@ -95,6 +96,46 @@ def test_simple_pair_closed_by_next_user() -> None:
     )
     assert payload is not None
     assert payload["interaction"]["output"] == "hi"
+
+
+@pytest.mark.parametrize(
+    ("final_usage", "expected"),
+    [
+        ({"cached_input_tokens": 7}, 7),
+        ({"cached_input_tokens": 0}, 0),
+        ({"cached_input_tokens": "7"}, None),
+        ({"cached_input_tokens": True}, None),
+        ({}, None),
+        ("bad", None),
+    ],
+)
+def test_chat_cache_reads_only_from_the_final_assistant(
+    final_usage: object, expected: int | None
+) -> None:
+    records = []
+    for index, role in enumerate(["user", "assistant", "tool", "assistant"]):
+        row = _msg(
+            str(index),
+            author_type=role,
+            created_at=_ts(9, index),
+            text=role,
+            previous_message_id=str(index - 1) if index else None,
+        ).model_dump()
+        row["message"]["token_usage"] = (
+            final_usage if index == 3 else {"cached_input_tokens": 99}
+        )
+        records.append(ConversationMessageRecord.model_validate(row))
+
+    [interaction] = _assembled(records, now=_ts(10))
+    payload = interaction_to_payload(
+        interaction, retrieval_traces=[], anonymize=False, directory=None
+    )
+
+    assert payload is not None
+    [llm] = payload["traces"]
+    assert llm["cache_read_input_tokens"] == expected
+    assert llm["cache_write_input_tokens"] is None
+    assert "input_tokens" not in llm
 
 
 def test_multi_assistant_chain_output() -> None:
@@ -255,6 +296,8 @@ def test_model_fallback_unknown() -> None:
     assert payload["interaction"]["tags"]["model"] == "unknown"
     llm_trace = payload["traces"][-1]
     assert llm_trace["model"] == "unknown"
+    assert llm_trace["cache_read_input_tokens"] is None
+    assert llm_trace["cache_write_input_tokens"] is None
 
 
 def test_app_log_window_pairing() -> None:

@@ -157,6 +157,25 @@ def test_tokens_exclude_cache_which_goes_in_extra_keys() -> None:
     assert trace["cache_write_input_tokens"] == 7
 
 
+def test_cache_counts_use_envelope_then_body_per_counter_before_grouping() -> None:
+    record = converse_record([user("Q")], "partial", metadata=_meta())
+    # An explicit zero wins over the body. Only the missing write falls back.
+    del record["input"]["cacheWriteInputTokenCount"]
+    record["output"]["outputBodyJson"]["usage"].update(
+        cacheReadInputTokens=40, cacheWriteInputTokens=7
+    )
+    first = parse_record(record)
+    assert isinstance(first, Invocation)
+    second = _call("second", 1, [user("Q")], "final", cache=(8, 2))
+
+    [trace] = _payload(_interaction(first, second))["traces"]
+
+    assert trace["cache_read_input_tokens"] == 8
+    assert trace["cache_write_input_tokens"] == 9
+    assert trace["input_tokens"] == 20
+    assert trace["output_tokens"] == 10
+
+
 def test_all_calls_marked_as_subagent_is_skipped() -> None:
     interaction = _interaction(_call("c1", 0, [user("Q")], "A", metadata=_meta(**SUB)))
 

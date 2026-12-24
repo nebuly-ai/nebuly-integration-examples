@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from openai_compliance_sync.codex_converter import (
     CodexTurn,
     assemble_codex_turns,
@@ -322,7 +323,131 @@ def test_turn_record_cost_and_classification_tags() -> None:
     assert llm["cost"] == 10_000
     assert llm["input_tokens"] == 7
     assert llm["output_tokens"] == 11
+    assert llm["cache_read_input_tokens"] == 2
+    assert llm["cache_write_input_tokens"] is None
     assert payload["interaction"]["tags"]["codex category"] == "code"
+
+
+def _response(
+    event: str,
+    call: str,
+    count: int | None,
+    *,
+    model: str | None = None,
+    status: str = "ok",
+) -> CodexLogRecord:
+    return _log(
+        event,
+        "PROMPT_RESPONSE_RECEIVED",
+        response_text="answer",
+        call_id=call,
+        status=status,
+        model=model,
+        token_usage=TokenUsage(input_tokens=20, cached_input_tokens=count),
+    )
+
+
+@pytest.mark.parametrize(("turn_count", "expected"), [(0, 0), (7, 7), (None, 5)])
+def test_turn_cache_reads_take_precedence_over_distinct_successful_responses(
+    turn_count: int | None, expected: int
+) -> None:
+    turn = _closed_turn(
+        [
+            _log("p1", "PROMPT_SENT", prompt_text="question"),
+            _response("r1", "a", 2),
+            _response("r2", "a", 2),
+            _response("r3", "b", 3),
+            _response("r4", "c", None),
+            _response("r5", "d", 9, status="failed"),
+        ]
+    )
+    record = CodexTurnRecord(
+        event_id="turn-file-1",
+        payload=CodexTurnPayload(
+            turn_id="turn-1",
+            cost_usd=0,
+            token_usage=TokenUsage(
+                input_tokens=13, output_tokens=4, cached_input_tokens=turn_count
+            ),
+        ),
+    )
+
+    payload = codex_turn_to_payload(turn, record, anonymize=False)
+
+    assert payload is not None
+    [trace] = payload["traces"]
+    assert trace["cache_read_input_tokens"] == expected
+    assert trace["cache_write_input_tokens"] is None
+    assert (trace["input_tokens"], trace["output_tokens"], trace["cost"]) == (13, 4, 0)
+
+
+@pytest.mark.parametrize(("raw_cache", "input_total"), [("2", 7), (2.0, 7), ("bad", 5)])
+def test_codex_input_fallback_preserves_legacy_totals_without_reporting_coercions(
+    raw_cache: object, input_total: int
+) -> None:
+    turn = _closed_turn(
+        [
+            _log("p1", "PROMPT_SENT", prompt_text="question"),
+            _log("r1", "PROMPT_RESPONSE_RECEIVED", response_text="answer"),
+        ]
+    )
+    usage = TokenUsage.model_validate(
+        {"uncached_input_tokens": 5, "cached_input_tokens": raw_cache}
+    )
+    record = CodexTurnRecord(
+        event_id="turn-file-1",
+        payload=CodexTurnPayload(turn_id="turn-1", token_usage=usage),
+    )
+
+    payload = codex_turn_to_payload(turn, record, anonymize=False)
+
+    assert payload is not None
+    [trace] = payload["traces"]
+    assert trace["input_tokens"] == input_total
+    assert trace["cache_read_input_tokens"] is None
+
+
+def test_response_cache_reads_exclude_other_models_and_conflicting_calls() -> None:
+    turn = _closed_turn(
+        [
+            _log("p", "PROMPT_SENT", prompt_text="question"),
+            _response("r1", "a", 12, model="other"),
+            _response("r2", "b", 1, model="final"),
+            _response("r3", "b", 5, model="final"),
+            _response("r4", "c", 3, model="final"),
+        ]
+    )
+
+    payload = codex_turn_to_payload(turn, None, anonymize=False)
+
+    assert payload is not None
+    [trace] = payload["traces"]
+    assert trace["model"] == "final"
+    assert trace["input_tokens"] == 80
+    assert trace["cache_read_input_tokens"] == 3
+
+
+@pytest.mark.parametrize("invalid", [True, -1, 12.0, "12", "bad"])
+def test_invalid_response_cache_usage_does_not_reject_the_turn(invalid: object) -> None:
+    turn = _closed_turn(
+        [
+            _log("p1", "PROMPT_SENT", prompt_text="question"),
+            _log(
+                "r1",
+                "PROMPT_RESPONSE_RECEIVED",
+                response_text="answer",
+                token_usage={"input_tokens": 15, "cached_input_tokens": invalid},
+            ),
+        ]
+    )
+
+    payload = codex_turn_to_payload(turn, None, anonymize=False)
+
+    assert payload is not None
+    [trace] = payload["traces"]
+    assert trace["input_tokens"] == 15
+    assert trace["cache_read_input_tokens"] is None
+    assert trace["cache_write_input_tokens"] is None
 
 
 def test_without_turn_record_no_cost_uses_summed_tokens() -> None:
@@ -346,6 +471,8 @@ def test_without_turn_record_no_cost_uses_summed_tokens() -> None:
     assert "cost" not in llm
     assert llm["input_tokens"] == 2
     assert llm["output_tokens"] == 3
+    assert llm["cache_read_input_tokens"] is None
+    assert llm["cache_write_input_tokens"] is None
 
 
 def test_legacy_codex_record_to_payload() -> None:
@@ -360,13 +487,16 @@ def test_legacy_codex_record_to_payload() -> None:
             response_text="world",
             status="ok",
             model="gpt-5-codex",
-            token_usage=TokenUsage(input_tokens=10, output_tokens=20),
+            token_usage=TokenUsage(
+                input_tokens=10, output_tokens=20, cached_input_tokens=0
+            ),
         ),
     )
     payload = codex_record_to_payload(record, anonymize=False)
     assert payload is not None
     assert payload["interaction"]["conversation_id"] == "sess-1"
     assert payload["traces"][-1]["input_tokens"] == 10
+    assert payload["traces"][-1]["cache_read_input_tokens"] == 0
 
 
 def test_skipped_empty_without_output() -> None:
