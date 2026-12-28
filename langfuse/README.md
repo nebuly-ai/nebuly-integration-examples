@@ -82,7 +82,7 @@ poetry run python -m langfuse_sync
 
 ## Cache token counts
 
-Normalize each generation before grouping. When reads and writes are both known, use `usageDetails.input` directly, including zero. If that field is absent, subtract the verified reads and writes once from `usage.input`. With no breakdown, keep the existing aggregate input.
+Normalize each generation before grouping. When reads and writes are both known, use `usageDetails.input` directly, including zero. If that field is absent, subtract the verified reads and writes once from `usage.input`. Without a cache breakdown, use the full `usage.input` when it covers `usageDetails.input`. For example, 100 text tokens and 50 audio tokens give 150 input tokens. If the aggregate is missing, invalid or smaller than the reported input, keep `usageDetails.input`.
 
 For a partial breakdown, subtract only verified counts from a reliable `usage.input`. A prompt of 10,000 with 8,500 reads and unknown writes gives `input_tokens=1500`, even when only 1,000 are confirmed ordinary. If the prompt size is missing or less than the known components, keep only reliable counts. Leave unknown cache counts null. The connector sends no separate input total. Embedding and retrieval traces omit both cache fields.
 

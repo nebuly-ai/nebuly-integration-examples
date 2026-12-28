@@ -362,17 +362,11 @@ def _generation_input(
     *,
     reads: int | None,
     writes: int | None,
-    lifetime: bool,
 ) -> int | None:
-    """Keep unclassified input in the balance when only part of the split is known."""
+    """Use the full prompt minus verified cache counts unless the split is complete."""
     usage = _usage_details(observation)
     ordinary = _input_count(usage.get("input"))
     total = _input_count((observation.get("usage") or {}).get("input"))
-    split = lifetime or any(
-        usage.get(key) is not None for key in (*_CACHE_READ_KEYS, *_CACHE_WRITE_KEYS)
-    )
-    if not split:
-        return ordinary if ordinary is not None else total
     if ordinary is not None and reads is not None and writes is not None:
         return ordinary
     cached = (reads or 0) + (writes or 0)
@@ -454,9 +448,7 @@ def convert_observations_to_traces(
             # Langfuse may report only the remainder after lifetime-specific writes.
             lifetime = any(_cache_values(observation, _CACHE_WRITE_LIFETIME_KEYS))
             writes = None if lifetime else _cache_count(observation, _CACHE_WRITE_KEYS)
-            input_tokens = _generation_input(
-                observation, reads=reads, writes=writes, lifetime=lifetime
-            )
+            input_tokens = _generation_input(observation, reads=reads, writes=writes)
             model = str(
                 observation.get("model") or observation.get("name") or "unknown"
             )

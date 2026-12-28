@@ -128,12 +128,12 @@ def test_nested_generation_emitted() -> None:
 @pytest.mark.parametrize(
     ("details", "read", "write", "remaining"),
     [
-        ({}, None, None, 3),
+        ({}, None, None, 21),
         (
             {"input_cached_tokens": None, "input_cache_write_tokens": None},
             None,
             None,
-            3,
+            21,
         ),
         ({"input_cached_tokens": 0}, 0, None, 21),
         ({"input_cache_write_tokens": 0}, None, 0, 21),
@@ -155,7 +155,12 @@ def test_nested_generation_emitted() -> None:
             None,
             21,
         ),
-        ({"input_other_cache_read": 9, "input_other_cache_creation": 9}, None, None, 3),
+        (
+            {"input_other_cache_read": 9, "input_other_cache_creation": 9},
+            None,
+            None,
+            21,
+        ),
         ({"input_cache_write": 3, "cache_write_input_tokens": 3}, None, 3, 18),
         ({"input_cached_tokens": 2, "cache_read_input_tokens": 2}, 2, None, 19),
         (
@@ -424,7 +429,12 @@ def test_embedding_trace_and_usage_fallback() -> None:
         ({"input_cache_read": 8}, None, None),
         ({"input_cache_read": 11}, 10, None),
         ({"input": 11}, 10, 11),
-        ({"input": 5}, 10, 5),
+        ({"input": 5}, 10, 10),
+        ({"input": 0}, 10, 10),
+        ({"input": 5}, None, 5),
+        ({"input": 5}, -1, 5),
+        ({"input": 5, "input_cache_read": 0, "input_cache_write": 0}, 10, 5),
+        ({"input": 100, "input_audio_tokens": 50}, 150, 150),
         ({}, 10, 10),
     ],
 )
