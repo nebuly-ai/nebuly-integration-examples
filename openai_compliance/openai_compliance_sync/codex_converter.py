@@ -11,12 +11,12 @@ from . import user_defined
 from .chat_converter import truncate_text
 from .config import datetime_to_timestamp_str
 from .entra import EntraDirectory, apply_directory_segments, apply_directory_tags
-from .models import CodexLogRecord
+from .models import CodexLogRecord, TokenUsage
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from .models import CodexEventDetails, CodexTurnRecord, TokenUsage
+    from .models import CodexEventDetails, CodexTurnRecord
     from .store import StoredCodexEvent
 
 ASSEMBLY_EVENT_TYPES = frozenset(
@@ -294,10 +294,9 @@ def _turn_output_text(turn: CodexTurn) -> str:
 
 @dataclass(frozen=True)
 class _Counts:
-    ordinary: int | None
+    input_tokens: int | None
     reads: int | None
     output: int | None
-    total: int | None = None
 
 
 @dataclass(frozen=True)
@@ -314,60 +313,34 @@ def _distinct(values: Iterable[int | None]) -> int | None:
     return next(iter(reported)) if len(reported) == 1 else None
 
 
-def _input_counts(
+def _response_usage(snapshots: list[TokenUsage]) -> TokenUsage:
+    """Resolve each counter once before combining responses or applying turn usage."""
+    return TokenUsage(
+        input_tokens=_distinct(u.input_tokens for u in snapshots),
+        uncached_input_tokens=_distinct(u.uncached_input_tokens for u in snapshots),
+        cached_input_tokens=_distinct(u.cached_input_tokens for u in snapshots),
+        output_tokens=_distinct(u.output_tokens for u in snapshots),
+    )
+
+
+def _remaining_input(
     *,
     ordinary: int | None,
     reads: int | None,
-    output: int | None,
     total: int | None,
-    incomplete: bool,
-) -> _Counts:
-    if total is not None and total < (ordinary or 0) + (reads or 0):
-        total = None
-    if incomplete or (ordinary is not None and reads is None):
-        return _Counts(ordinary, reads, output, total)
-    if ordinary is None and total is not None:
-        # Codex includes reads in input_tokens and has no write category.
-        ordinary = total - (reads or 0)
-    return _Counts(ordinary, reads, output)
-
-
-def _response_counts(snapshots: list[TokenUsage]) -> _Counts:
-    ordinary = _distinct(u.uncached_input_tokens for u in snapshots)
-    reads = _distinct(u.cached_input_tokens for u in snapshots)
-    return _input_counts(
-        ordinary=ordinary,
-        reads=reads,
-        output=_distinct(u.output_tokens for u in snapshots),
-        total=_distinct(u.input_tokens for u in snapshots),
-        incomplete=(
-            reads is None
-            and any("cached_input_tokens" in u.model_fields_set for u in snapshots)
-        )
-        or (
-            ordinary is None
-            and any(u.uncached_input_tokens is not None for u in snapshots)
-        ),
-    )
+    partial: bool = False,
+) -> int | None:
+    # Codex has no write category. A complete split already excludes reads.
+    if ordinary is not None and reads is not None and not partial:
+        return ordinary
+    if total is None or total < (ordinary or 0) + (reads or 0):
+        return ordinary
+    return total - (reads or 0)
 
 
 def _sum_reported(values: Iterable[int | None]) -> int | None:
     reported = [value for value in values if value is not None]
     return sum(reported) if reported else None
-
-
-def _response_totals(calls: list[_Counts]) -> _Counts:
-    reads = _sum_reported(c.reads for c in calls)
-    output = _sum_reported(c.output for c in calls)
-    ordinary = _sum_reported(c.ordinary for c in calls)
-    total = None
-    if any(c.total is not None for c in calls):
-        # Preserve the unclassified volume from partial calls in this model only.
-        total = sum(
-            c.total if c.total is not None else (c.ordinary or 0) + (c.reads or 0)
-            for c in calls
-        )
-    return _Counts(ordinary, reads, output, total)
 
 
 def _model_counts(
@@ -379,61 +352,49 @@ def _model_counts(
         details = record.event_details
         if details and details.token_usage:
             by_call[details.call_id or record.event_id].append(details.token_usage)
-    calls = [_response_counts(group) for group in by_call.values()]
-    responses = _response_totals(calls)
-    if usage is None:
-        return responses
-    output = (
-        usage.output_tokens if usage.output_tokens is not None else responses.output
-    )
-    reads = (
-        usage.cached_input_tokens
-        if usage.cached_input_tokens is not None
-        else responses.reads
-    )
-    if (
+    calls = [_response_usage(group) for group in by_call.values()]
+    reads = _sum_reported(c.cached_input_tokens for c in calls)
+    output = _sum_reported(c.output_tokens for c in calls)
+    if usage is not None and usage.output_tokens is not None:
+        output = usage.output_tokens
+
+    if usage is None or (
         usage.input_tokens is None
         and usage.uncached_input_tokens is None
         and usage.cached_input_tokens is None
     ):
-        return _Counts(responses.ordinary, reads, output, responses.total)
-
-    # Match like counters before doing arithmetic. An aggregate turn can
-    # supersede a derived value, but never an explicit ordinary input.
-    explicit = [
-        _distinct(u.uncached_input_tokens for u in group) for group in by_call.values()
-    ]
-    ordinary = usage.uncached_input_tokens
-    if ordinary is None and explicit and None not in explicit:
-        ordinary = _sum_reported(explicit)
-    inclusive = usage.input_tokens
-    if inclusive is None and usage.uncached_input_tokens is None:
-        prompts = [
-            _distinct(u.input_tokens for u in group) for group in by_call.values()
-        ]
-        if None not in prompts:
-            inclusive = _sum_reported(prompts)
-        else:
-            # Only reads were supplied for the turn, with no complete prompt.
-            return _input_counts(
-                ordinary=ordinary,
-                reads=reads,
-                output=output,
-                total=responses.total,
-                incomplete=True,
+        # Each call may have a different split, even on the same model.
+        inputs = _sum_reported(
+            _remaining_input(
+                ordinary=c.uncached_input_tokens,
+                reads=c.cached_input_tokens,
+                total=c.input_tokens,
             )
-    # Partial response reads cannot classify the entire turn's prompt.
-    incomplete = usage.cached_input_tokens is None and (
-        responses.total is not None
-        or (reads is not None and any(c.reads is None for c in calls))
-    )
-    return _input_counts(
+            for c in calls
+        )
+        return _Counts(inputs, reads, output)
+
+    # Partial response counts are lower bounds. Only a complete split can
+    # replace a reliable turn balance with the explicit ordinary count.
+    partial = False
+    if usage.cached_input_tokens is not None:
+        reads = usage.cached_input_tokens
+    else:
+        partial = any(c.cached_input_tokens is None for c in calls)
+    ordinary = usage.uncached_input_tokens
+    if ordinary is None:
+        ordinary = _sum_reported(c.uncached_input_tokens for c in calls)
+        partial = partial or any(c.uncached_input_tokens is None for c in calls)
+    total = usage.input_tokens
+    if total is None and all(c.input_tokens is not None for c in calls):
+        total = _sum_reported(c.input_tokens for c in calls)
+    inputs = _remaining_input(
         ordinary=ordinary,
         reads=reads,
-        output=output,
-        total=inclusive,
-        incomplete=incomplete,
+        total=total,
+        partial=partial,
     )
+    return _Counts(inputs, reads, output)
 
 
 def _model_usage(

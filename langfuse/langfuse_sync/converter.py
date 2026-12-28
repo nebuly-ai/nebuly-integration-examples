@@ -363,22 +363,22 @@ def _generation_input(
     reads: int | None,
     writes: int | None,
     lifetime: bool,
-) -> tuple[int | None, int | None]:
-    """Return exclusive input and any inclusive total needed for a partial split."""
+) -> int | None:
+    """Keep unclassified input in the balance when only part of the split is known."""
     usage = _usage_details(observation)
     ordinary = _input_count(usage.get("input"))
     total = _input_count((observation.get("usage") or {}).get("input"))
     split = lifetime or any(
         usage.get(key) is not None for key in (*_CACHE_READ_KEYS, *_CACHE_WRITE_KEYS)
     )
-    # No cache breakdown means the legacy aggregate retains its original meaning.
     if not split:
-        return (ordinary if ordinary is not None else total), None
-    if total is None or total < (ordinary or 0) + (reads or 0) + (writes or 0):
-        return ordinary, None
-    if reads is None or writes is None:
-        return ordinary, total
-    return (ordinary if ordinary is not None else total - reads - writes), None
+        return ordinary if ordinary is not None else total
+    if ordinary is not None and reads is not None and writes is not None:
+        return ordinary
+    cached = (reads or 0) + (writes or 0)
+    if total is None or total < cached + (ordinary or 0):
+        return ordinary
+    return total - cached
 
 
 def _child_observation_ids(observations: list[LangfuseObservation]) -> set[str]:
@@ -454,7 +454,7 @@ def convert_observations_to_traces(
             # Langfuse may report only the remainder after lifetime-specific writes.
             lifetime = any(_cache_values(observation, _CACHE_WRITE_LIFETIME_KEYS))
             writes = None if lifetime else _cache_count(observation, _CACHE_WRITE_KEYS)
-            input_tokens, total = _generation_input(
+            input_tokens = _generation_input(
                 observation, reads=reads, writes=writes, lifetime=lifetime
             )
             model = str(
@@ -470,7 +470,6 @@ def convert_observations_to_traces(
                     cost=_observation_cost_micro_dollars(observation),
                     cache_read_input_tokens=reads,
                     cache_write_input_tokens=writes,
-                    total_input_tokens=total,
                 )
             )
 

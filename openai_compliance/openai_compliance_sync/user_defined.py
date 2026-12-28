@@ -166,13 +166,11 @@ def build_codex_traces(
             "model": model.model,
             "messages": [{"role": "user", "content": truncate_text(prompt)}],
             "output": truncate_text(model.output_text),
-            "input_tokens": counts.ordinary,
+            "input_tokens": counts.input_tokens,
             "output_tokens": counts.output,
             "cache_read_input_tokens": counts.reads,
             "cache_write_input_tokens": None,
         }
-        if counts.total is not None:
-            llm_trace["total_input_tokens"] = counts.total
         if model.cost is not None:
             llm_trace["cost"] = model.cost
         traces.append(llm_trace)

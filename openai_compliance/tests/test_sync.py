@@ -896,4 +896,4 @@ def test_office_reply_keeps_cache_reads_across_sync_runs(
     assert trace["cache_read_input_tokens"] == reads
     assert trace["cache_write_input_tokens"] is None
     assert trace.get("input_tokens") is None
-    assert trace.get("total_input_tokens") is None
+    assert "total_input_tokens" not in trace

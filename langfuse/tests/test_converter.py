@@ -126,56 +126,69 @@ def test_nested_generation_emitted() -> None:
 
 
 @pytest.mark.parametrize(
-    ("details", "read", "write"),
+    ("details", "read", "write", "remaining"),
     [
-        ({}, None, None),
-        ({"input_cached_tokens": None, "input_cache_write_tokens": None}, None, None),
-        ({"input_cached_tokens": 0}, 0, None),
-        ({"input_cache_write_tokens": 0}, None, 0),
-        ({"input_cached_tokens": 11, "input_cache_write_tokens": 7}, 11, 7),
-        ({"input_cache_read": 0, "input_cache_creation": 7}, 0, 7),
-        ({"cache_read_input_tokens": 3, "cache_creation_input_tokens": 8}, 3, 8),
-        ({"cached_content_token_count": 6, "cache_write_tokens": 9}, 6, 9),
-        ({"cache_write_input_tokens": 4}, None, 4),
-        ({"input_cache_write": 5}, None, 5),
-        ({"input_priority_cache_read": 0}, 0, None),
-        ({"input_flex_cache_read": 6}, 6, None),
-        ({"input_priority_cache_creation": 7}, None, 7),
-        ({"input_flex_cache_creation": 0}, None, 0),
-        ({"input_priority_cache_read": 3, "input_cache_read": 4}, None, None),
-        ({"input_flex_cache_creation": 2, "input_cache_write": 0}, None, None),
+        ({}, None, None, 3),
+        (
+            {"input_cached_tokens": None, "input_cache_write_tokens": None},
+            None,
+            None,
+            3,
+        ),
+        ({"input_cached_tokens": 0}, 0, None, 21),
+        ({"input_cache_write_tokens": 0}, None, 0, 21),
+        ({"input_cached_tokens": 11, "input_cache_write_tokens": 7}, 11, 7, 3),
+        ({"input_cache_read": 0, "input_cache_creation": 7}, 0, 7, 3),
+        ({"cache_read_input_tokens": 3, "cache_creation_input_tokens": 8}, 3, 8, 3),
+        ({"cached_content_token_count": 6, "cache_write_tokens": 9}, 6, 9, 3),
+        ({"cache_write_input_tokens": 4}, None, 4, 17),
+        ({"input_cache_write": 5}, None, 5, 16),
+        ({"input_priority_cache_read": 0}, 0, None, 21),
+        ({"input_flex_cache_read": 6}, 6, None, 15),
+        ({"input_priority_cache_creation": 7}, None, 7, 14),
+        ({"input_flex_cache_creation": 0}, None, 0, 21),
+        ({"input_priority_cache_read": 3, "input_cache_read": 4}, None, None, 21),
+        ({"input_flex_cache_creation": 2, "input_cache_write": 0}, None, None, 21),
         (
             {"input_priority_cache_creation": 2, "input_cache_creation_1h": 1},
             None,
             None,
+            21,
         ),
-        ({"input_other_cache_read": 9, "input_other_cache_creation": 9}, None, None),
-        ({"input_cache_write": 3, "cache_write_input_tokens": 3}, None, 3),
-        ({"input_cached_tokens": 2, "cache_read_input_tokens": 2}, 2, None),
+        ({"input_other_cache_read": 9, "input_other_cache_creation": 9}, None, None, 3),
+        ({"input_cache_write": 3, "cache_write_input_tokens": 3}, None, 3, 18),
+        ({"input_cached_tokens": 2, "cache_read_input_tokens": 2}, 2, None, 19),
         (
             {"input_cached_tokens": 0, "input_cache_read": 9, "input_cache_write": 3},
             None,
             3,
+            18,
         ),
         (
             {"input_cache_write": 8, "cache_write_tokens": 9, "input_cache_read": 4},
             4,
             None,
+            17,
         ),
-        ({"input_cached_tokens": True, "input_cache_write_tokens": 5}, None, 5),
-        ({"input_cached_tokens": 4, "input_cache_write_tokens": -1}, 4, None),
-        ({"input_cached_tokens": "12", "input_cache_write_tokens": 7.0}, None, None),
-        ({"input_cache_creation_5m": 21}, None, None),
-        ({"input_cache_creation_5m": 0, "input_cache_creation": 0}, None, 0),
-        ({"input_cache_creation_1h": 0, "input_cache_creation": 8}, None, 8),
-        ({"input_cache_creation_5m": True, "input_cache_creation": 8}, None, 8),
-        ({"input_cache_creation_5m": 1.0, "input_cache_creation": 8}, None, 8),
-        ({"input_cache_creation_5m": "1", "input_cache_creation": 8}, None, 8),
-        ({"input_cache_creation_5m": -1, "input_cache_creation": 8}, None, 8),
+        ({"input_cached_tokens": True, "input_cache_write_tokens": 5}, None, 5, 16),
+        ({"input_cached_tokens": 4, "input_cache_write_tokens": -1}, 4, None, 17),
+        (
+            {"input_cached_tokens": "12", "input_cache_write_tokens": 7.0},
+            None,
+            None,
+            21,
+        ),
+        ({"input_cache_creation_5m": 21}, None, None, 21),
+        ({"input_cache_creation_5m": 0, "input_cache_creation": 0}, None, 0, 21),
+        ({"input_cache_creation_1h": 0, "input_cache_creation": 8}, None, 8, 13),
+        ({"input_cache_creation_5m": True, "input_cache_creation": 8}, None, 8, 13),
+        ({"input_cache_creation_5m": 1.0, "input_cache_creation": 8}, None, 8, 13),
+        ({"input_cache_creation_5m": "1", "input_cache_creation": 8}, None, 8, 13),
+        ({"input_cache_creation_5m": -1, "input_cache_creation": 8}, None, 8, 13),
     ],
 )
 def test_generation_forwards_only_reported_cache_counts(
-    details: dict[str, object], read: int | None, write: int | None
+    details: dict[str, object], read: int | None, write: int | None, remaining: int
 ) -> None:
     observation = cast(
         LangfuseObservation,
@@ -196,7 +209,8 @@ def test_generation_forwards_only_reported_cache_counts(
     payload = trace.to_dict()
     assert payload["cache_read_input_tokens"] == read
     assert payload["cache_write_input_tokens"] == write
-    assert payload["input_tokens"] == 3
+    assert payload["input_tokens"] == remaining
+    assert "total_input_tokens" not in payload
     assert payload["output_tokens"] == 2
     assert payload["cost"] == 0
 
@@ -368,10 +382,11 @@ def test_embedding_trace_and_usage_fallback() -> None:
 
 
 @pytest.mark.parametrize(
-    ("details", "prompt", "ordinary", "total"),
+    ("details", "prompt", "expected"),
     [
-        ({"input_cache_read": 8500, "input_cache_write": 500}, 10000, 1000, None),
-        ({"input_cache_read": 8500, "input_cache_write": 0}, 8500, 0, None),
+        ({"input_cache_read": 8500, "input_cache_write": 500}, 10000, 1000),
+        ({"input_cache_read": 8500, "input_cache_write": 0}, 8500, 0),
+        ({"input": 0, "input_cache_read": 8, "input_cache_write": 0}, 10, 0),
         (
             {
                 "input_cache_read": 8500,
@@ -380,36 +395,43 @@ def test_embedding_trace_and_usage_fallback() -> None:
             },
             10000,
             1000,
-            None,
         ),
-        ({"input_cache_read": 8500}, 10000, None, 10000),
-        ({"input_cache_write": 100}, 10000, None, 10000),
-        ({"input_cache_read": 0}, 0, None, 0),
-        ({"input": 0, "input_cache_read": 8}, 10, 0, 10),
-        ({"input": 3, "input_cache_read": 8}, 10, 3, None),
-        ({"input_cache_read": 8, "input_cache_write": 4}, 10, None, None),
-        ({"input_cache_read": 8, "input_cached_tokens": 4}, 10, None, 10),
+        ({"input_cache_read": 8500}, 10000, 1500),
+        ({"input": 1000, "input_cache_read": 8500}, 10000, 1500),
+        ({"input_cache_write": 100}, 10000, 9900),
+        ({"input_cache_read": 0}, 0, 0),
+        ({"input": 0, "input_cache_read": 8}, 10, 2),
+        ({"input": 3, "input_cache_read": 8}, 10, 3),
+        ({"input_cache_read": 8, "input_cache_write": 4}, 10, None),
+        ({"input_cache_read": 8, "input_cached_tokens": 4}, 10, 10),
+        (
+            {"input_cache_read": 8, "input_cached_tokens": 4, "input_cache_write": 2},
+            10,
+            8,
+        ),
         (
             {
-                "input_cache_read": 8,
+                "input": 200,
+                "input_cache_read": 10,
                 "input_cache_creation": 0,
-                "input_cache_creation_5m": 2,
+                "input_cache_creation_5m": 150,
             },
-            10,
-            None,
-            10,
+            360,
+            350,
         ),
-        ({"input_cache_creation_1h": 20}, None, None, None),
-        ({"input_cache_read": 8}, None, None, None),
-        ({"input": 11}, 10, 11, None),
-        ({}, 10, 10, None),
+        ({"input_cache_creation_1h": 20}, None, None),
+        ({"input": 0, "input_cache_read": 8}, None, 0),
+        ({"input_cache_read": 8}, None, None),
+        ({"input_cache_read": 11}, 10, None),
+        ({"input": 11}, 10, 11),
+        ({"input": 5}, 10, 5),
+        ({}, 10, 10),
     ],
 )
 def test_normalize_generation_input(
     details: dict[str, int | None],
     prompt: int | None,
-    ordinary: int | None,
-    total: int | None,
+    expected: int | None,
 ) -> None:
     observation: LangfuseObservation = {
         "type": "GENERATION",
@@ -423,8 +445,6 @@ def test_normalize_generation_input(
     [trace] = convert_observations_to_traces([observation])
     assert isinstance(trace, LLMTrace)
     payload = trace.to_dict()
-    assert (payload.get("input_tokens"), payload.get("total_input_tokens")) == (
-        ordinary,
-        total,
-    )
+    assert payload.get("input_tokens") == expected
+    assert "total_input_tokens" not in payload
     assert (payload["output_tokens"], payload["cost"]) == (100, 0)

@@ -82,9 +82,9 @@ poetry run python -m langfuse_sync
 
 ## Cache token counts
 
-Each generation keeps ordinary input, reads and writes separate. Prefer `usageDetails.input` for ordinary input, even when zero. With no explicit ordinary input and both cache counts known, subtract them once from the same generation’s `usage.input`. Keep unsplit input as before when no cache breakdown exists.
+Normalize each generation before grouping. When reads and writes are both known, use `usageDetails.input` directly, including zero. If that field is absent, subtract the verified reads and writes once from `usage.input`. With no breakdown, keep the existing aggregate input.
 
-For a partial breakdown, send `usage.input` as `total_input_tokens` if it covers the known components. For example, 10,000 input tokens with 8,500 reads and ambiguous writes leaves ordinary input and writes unknown. No cache count is inferred. Embedding and retrieval traces omit the cache fields and the inclusive total.
+For a partial breakdown, subtract only verified counts from a reliable `usage.input`. A prompt of 10,000 with 8,500 reads and unknown writes gives `input_tokens=1500`, even when only 1,000 are confirmed ordinary. If the prompt size is missing or less than the known components, keep only reliable counts. Leave unknown cache counts null. The connector sends no separate input total. Embedding and retrieval traces omit both cache fields.
 
 | Nebuly field | Accepted Langfuse keys |
 | --- | --- |

@@ -113,9 +113,8 @@ Interaction key: user `message.id`. Closed when a later user message exists in t
 | `interaction.time_start` / `time_end` | Prompt timestamp / last response or tool event |
 | `interaction.end_user` | `actor.user_id` |
 | `traces[].cost` (LLM trace) | `CODEX_TURN` `cost_usd` + `estimated_cost_usd` (micro-dollars) when a turn record is present |
-| `traces[].input_tokens` | Prefer explicit `uncached_input_tokens`, including zero. Otherwise subtract the same call’s verified reads from its inclusive input once. A legacy aggregate with no split keeps its original meaning. |
+| `traces[].input_tokens` | With known reads, prefer explicit `uncached_input_tokens`, including zero. Otherwise subtract verified reads once from the same call’s inclusive input. With unknown reads, keep the reliable inclusive input, including any unclassified tokens. If the total is unavailable or smaller than the known components, retain only reliable counts. |
 | `traces[].cache_read_input_tokens` | Use the matching turn’s `cached_input_tokens`, including zero. Fall back to successful responses. Resolve repeated snapshots by model and `call_id` (or `event_id` if missing) before grouping. Conflicting counters stay unknown. |
-| `traces[].total_input_tokens` | Preserve a reliable inclusive prompt size with a partial breakdown. Never derive a cache count from the difference. |
 | `traces[].cache_write_input_tokens` (LLM trace) | `null` because the mapped Codex events supply no separate write count |
 | `traces` | One LLM trace per model plus tool traces from `TOOL_CALL_COMPLETED` / `TOOL_CALL_FAILED`. A matching turn supplies usage and cost to its model once. A turn without a model can supply these values only when the responses identify a single model. |
 | `user_feedback` | Customer hooks via `build_codex_user_feedback` (no platform thumbs on Codex rows) |
