@@ -74,19 +74,21 @@ def build_chat_traces(
 ) -> list[dict[str, Any]]:
     from .chat_converter import truncate_text, user_text  # noqa: PLC0415
 
-    traces: list[dict[str, Any]] = list(retrieval_traces)
-    traces.append(
-        {
-            "model": interaction.llm_model,
-            "messages": [
-                {"role": "user", "content": truncate_text(user_text(interaction.user))}
-            ],
-            "output": truncate_text(interaction.assistant_output_text()),
-            "cache_read_input_tokens": interaction.cache_read_input_tokens,
-            "cache_write_input_tokens": None,
-        }
-    )
-    return traces
+    counts = interaction.token_counts
+    llm_trace: dict[str, Any] = {
+        "model": interaction.llm_model,
+        "messages": [
+            {"role": "user", "content": truncate_text(user_text(interaction.user))}
+        ],
+        "output": truncate_text(interaction.assistant_output_text()),
+        "cache_read_input_tokens": counts.reads,
+        "cache_write_input_tokens": None,
+    }
+    if counts.input_tokens is not None:
+        llm_trace["input_tokens"] = counts.input_tokens
+    if counts.output is not None:
+        llm_trace["output_tokens"] = counts.output
+    return [*retrieval_traces, llm_trace]
 
 
 def build_chat_user_feedback(

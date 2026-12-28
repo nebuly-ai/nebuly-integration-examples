@@ -849,9 +849,23 @@ def test_dry_run_writes_nothing(
     assert not list(tmp_path.glob("**/compliance_store.db"))
 
 
-@pytest.mark.parametrize("reads", [0, 8500])
-def test_office_reply_keeps_cache_reads_across_sync_runs(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reads: int
+@pytest.mark.parametrize(
+    ("total", "reads", "remaining"),
+    [
+        (10000, 8500, 1500),
+        (10000, 0, 10000),
+        (8500, 8500, 0),
+        (None, 8500, None),
+        (None, 0, None),
+        (10000, None, 10000),
+    ],
+)
+def test_office_reply_keeps_token_usage_across_sync_runs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    total: int | None,
+    reads: int | None,
+    remaining: int | None,
 ) -> None:
     user = _chat_row(
         "u",
@@ -866,7 +880,13 @@ def test_office_reply_keeps_cache_reads_across_sync_runs(
         previous_message_id="u",
         created_at=datetime_to_timestamp_str(_ago(minutes_ago=10)),
     )
-    reply["message"]["token_usage"] = {"cached_input_tokens": reads}
+    usage = {"output_tokens": 500, "reasoning_output_tokens": 100}
+    if total is not None:
+        usage["input_tokens"] = total
+    if reads is not None:
+        usage["cached_input_tokens"] = reads
+    reply["message"]["office_editor"] = "excel"
+    reply["message"]["token_usage"] = usage
     first = _make_transport(
         pages={
             EVENT_CONVERSATION_MESSAGE: {
@@ -895,5 +915,6 @@ def test_office_reply_keeps_cache_reads_across_sync_runs(
     [trace] = RecordingNebuly.all_sent[-1]["traces"]
     assert trace["cache_read_input_tokens"] == reads
     assert trace["cache_write_input_tokens"] is None
-    assert trace.get("input_tokens") is None
+    assert trace.get("input_tokens") == remaining
+    assert trace["output_tokens"] == 500
     assert "total_input_tokens" not in trace

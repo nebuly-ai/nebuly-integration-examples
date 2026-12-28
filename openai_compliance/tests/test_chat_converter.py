@@ -99,18 +99,64 @@ def test_simple_pair_closed_by_next_user() -> None:
 
 
 @pytest.mark.parametrize(
-    ("final_usage", "expected"),
+    ("final_usage", "remaining", "reads", "output"),
     [
-        ({"cached_input_tokens": 7}, 7),
-        ({"cached_input_tokens": 0}, 0),
-        ({"cached_input_tokens": "7"}, None),
-        ({"cached_input_tokens": True}, None),
-        ({}, None),
-        ("bad", None),
+        (
+            {
+                "input_tokens": 10000,
+                "cached_input_tokens": 8500,
+                "output_tokens": 500,
+                "reasoning_output_tokens": 100,
+            },
+            1500,
+            8500,
+            500,
+        ),
+        ({"input_tokens": 12, "cached_input_tokens": 12}, 0, 12, None),
+        ({"input_tokens": 12, "cached_input_tokens": 0}, 12, 0, None),
+        ({"input_tokens": 0, "output_tokens": 0}, 0, None, 0),
+        ({"input_tokens": 12}, 12, None, None),
+        ({"output_tokens": 8}, None, None, 8),
+        ({"input_tokens": 4, "cached_input_tokens": 7, "output_tokens": 3}, None, 7, 3),
+        ({"cached_input_tokens": 7}, None, 7, None),
+        ({"cached_input_tokens": 0}, None, 0, None),
+        ({"input_tokens": 12, "cached_input_tokens": "7"}, 12, None, None),
+        ({"input_tokens": 12, "cached_input_tokens": True}, 12, None, None),
+        (
+            {"input_tokens": "12", "cached_input_tokens": 7, "output_tokens": 8.0},
+            5,
+            7,
+            8,
+        ),
+        (
+            {"input_tokens": True, "cached_input_tokens": 7, "output_tokens": -1},
+            None,
+            7,
+            None,
+        ),
+        (
+            {"input_tokens": -1, "cached_input_tokens": 7, "output_tokens": 2.5},
+            None,
+            7,
+            None,
+        ),
+        (
+            {"input_tokens": 3.5, "cached_input_tokens": -1, "output_tokens": False},
+            None,
+            None,
+            None,
+        ),
+        ({"input_tokens": None, "cached_input_tokens": None}, None, None, None),
+        ({}, None, None, None),
+        ("bad", None, None, None),
+        ([], None, None, None),
     ],
 )
-def test_chat_cache_reads_only_from_the_final_assistant(
-    final_usage: object, expected: int | None
+def test_chat_uses_only_the_final_assistants_token_usage(
+    final_usage: object,
+    remaining: int | None,
+    reads: int | None,
+    output: int | None,
 ) -> None:
     records = []
     for index, role in enumerate(["user", "assistant", "tool", "assistant"]):
@@ -122,7 +168,9 @@ def test_chat_cache_reads_only_from_the_final_assistant(
             previous_message_id=str(index - 1) if index else None,
         ).model_dump()
         row["message"]["token_usage"] = (
-            final_usage if index == 3 else {"cached_input_tokens": 99}
+            final_usage
+            if index == 3
+            else {"input_tokens": 150, "cached_input_tokens": 99, "output_tokens": 10}
         )
         records.append(ConversationMessageRecord.model_validate(row))
 
@@ -133,9 +181,12 @@ def test_chat_cache_reads_only_from_the_final_assistant(
 
     assert payload is not None
     [llm] = payload["traces"]
-    assert llm["cache_read_input_tokens"] == expected
+    assert llm["cache_read_input_tokens"] == reads
     assert llm["cache_write_input_tokens"] is None
-    assert "input_tokens" not in llm
+    assert llm.get("input_tokens") == remaining
+    assert llm.get("output_tokens") == output
+    assert "total_input_tokens" not in llm
+    assert "reasoning_output_tokens" not in llm
 
 
 def test_multi_assistant_chain_output() -> None:
@@ -296,6 +347,8 @@ def test_model_fallback_unknown() -> None:
     assert payload["interaction"]["tags"]["model"] == "unknown"
     llm_trace = payload["traces"][-1]
     assert llm_trace["model"] == "unknown"
+    assert "input_tokens" not in llm_trace
+    assert "output_tokens" not in llm_trace
     assert llm_trace["cache_read_input_tokens"] is None
     assert llm_trace["cache_write_input_tokens"] is None
 

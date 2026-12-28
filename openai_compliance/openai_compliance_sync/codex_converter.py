@@ -12,6 +12,7 @@ from .chat_converter import truncate_text
 from .config import datetime_to_timestamp_str
 from .entra import EntraDirectory, apply_directory_segments, apply_directory_tags
 from .models import CodexLogRecord, TokenUsage
+from .token_usage import TokenCounts, remaining_input
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -293,17 +294,10 @@ def _turn_output_text(turn: CodexTurn) -> str:
 
 
 @dataclass(frozen=True)
-class _Counts:
-    input_tokens: int | None
-    reads: int | None
-    output: int | None
-
-
-@dataclass(frozen=True)
 class CodexModelUsage:
     model: str
     output_text: str
-    counts: _Counts
+    counts: TokenCounts
     cost: int | None
 
 
@@ -323,21 +317,6 @@ def _response_usage(snapshots: list[TokenUsage]) -> TokenUsage:
     )
 
 
-def _remaining_input(
-    *,
-    ordinary: int | None,
-    reads: int | None,
-    total: int | None,
-    partial: bool = False,
-) -> int | None:
-    # Codex has no write category. A complete split already excludes reads.
-    if ordinary is not None and reads is not None and not partial:
-        return ordinary
-    if total is None or total < (ordinary or 0) + (reads or 0):
-        return ordinary
-    return total - (reads or 0)
-
-
 def _sum_reported(values: Iterable[int | None]) -> int | None:
     reported = [value for value in values if value is not None]
     return sum(reported) if reported else None
@@ -346,7 +325,7 @@ def _sum_reported(values: Iterable[int | None]) -> int | None:
 def _model_counts(
     records: list[CodexLogRecord],
     usage: TokenUsage | None,
-) -> _Counts:
+) -> TokenCounts:
     by_call: dict[str, list[TokenUsage]] = defaultdict(list)
     for record in records:
         details = record.event_details
@@ -365,14 +344,14 @@ def _model_counts(
     ):
         # Each call may have a different split, even on the same model.
         inputs = _sum_reported(
-            _remaining_input(
+            remaining_input(
                 ordinary=c.uncached_input_tokens,
                 reads=c.cached_input_tokens,
                 total=c.input_tokens,
             )
             for c in calls
         )
-        return _Counts(inputs, reads, output)
+        return TokenCounts(inputs, reads, output)
 
     # Partial response counts are lower bounds. Only a complete split can
     # replace a reliable turn balance with the explicit ordinary count.
@@ -388,13 +367,13 @@ def _model_counts(
     total = usage.input_tokens
     if total is None and all(c.input_tokens is not None for c in calls):
         total = _sum_reported(c.input_tokens for c in calls)
-    inputs = _remaining_input(
+    inputs = remaining_input(
         ordinary=ordinary,
         reads=reads,
         total=total,
         partial=partial,
     )
-    return _Counts(inputs, reads, output)
+    return TokenCounts(inputs, reads, output)
 
 
 def _model_usage(

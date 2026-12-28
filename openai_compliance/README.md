@@ -99,8 +99,13 @@ Each POST body has `{ interaction, traces, user_feedback, anonymize }`.
 | `interaction.end_user` | `actor.user_id` |
 | `interaction.tags` | Assistants' tools/skills, conversation metadata, Entra segments |
 | `traces` | `APP_LOG` request/response pairs in the interaction window plus an LLM trace |
-| `traces[].cache_read_input_tokens` (LLM trace) | The final assistant reply's `message.token_usage.cached_input_tokens` when reported, otherwise `null`. Cache writes are always `null` on chat. |
+| `traces[].input_tokens` (LLM trace) | The final assistant reply’s `message.token_usage.input_tokens` minus verified `cached_input_tokens` once. Keep the full input when reads are unknown. Omit input when the total is missing, invalid or smaller than the verified reads. |
+| `traces[].cache_read_input_tokens` (LLM trace) | The same reply’s `cached_input_tokens`, including zero. Keep verified reads even if the total is unusable. Missing or invalid reads are `null`. |
+| `traces[].cache_write_input_tokens` (LLM trace) | Always `null`. Chat messages have no verified write count. |
+| `traces[].output_tokens` (LLM trace) | Forward the same reply’s reported output, including zero. Do not add reasoning tokens. Omit unreported output. |
 | `user_feedback` | Inferred `regenerate` / `edit` slugs from the message tree (see limitations) |
+
+[OpenAI’s conversation message reference](https://admin.openai.com/public/admin/api-reference#tag/Conversation%20Messages) describes optional Office add-in usage that can be partial after a worker handoff. We assume input includes cache reads. For example, 10,000 input tokens with 8,500 reads become 1,500 remaining input tokens and 8,500 reads. Never fill gaps from earlier replies or tools. Messages without usage keep both cache counts null and omit input and output counts.
 
 Interaction key: user `message.id`. Closed when a later user message exists in the thread or when the last assistant message is older than `INTERACTION_IDLE_MINUTES`. Duplicate `message.id` rows update the stored snapshot when the envelope timestamp is newer.
 

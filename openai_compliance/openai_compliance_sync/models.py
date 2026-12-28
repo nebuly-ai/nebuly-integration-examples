@@ -93,6 +93,16 @@ class ChatMessagePayload(BaseModel):
     created_at: datetime | None = None
     author: MessageAuthor | None = None
     content: MessageContent | None = None
+    reported_input_tokens: _TokenCount | None = Field(
+        default=None,
+        validation_alias=AliasPath("token_usage", "input_tokens"),
+        exclude=True,
+    )
+    reported_output_tokens: _TokenCount | None = Field(
+        default=None,
+        validation_alias=AliasPath("token_usage", "output_tokens"),
+        exclude=True,
+    )
     reported_cache_reads: _ReportedCount | None = Field(
         default=None,
         validation_alias=AliasPath("token_usage", "cached_input_tokens"),
