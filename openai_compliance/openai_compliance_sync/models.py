@@ -15,7 +15,9 @@ from pydantic import (
 
 
 def _optional_count(value: object, handler: ValidatorFunctionWrapHandler) -> int | None:
-    """Discard malformed cache telemetry without dropping the interaction."""
+    """Discard malformed token counts without dropping the interaction."""
+    if isinstance(value, bool):
+        return None
     try:
         count: int | None = handler(value)
     except ValidationError:
@@ -23,6 +25,7 @@ def _optional_count(value: object, handler: ValidatorFunctionWrapHandler) -> int
     return count
 
 
+_TokenCount = Annotated[int, Field(ge=0), WrapValidator(_optional_count)]
 _ReportedCount = Annotated[
     int, Field(strict=True, ge=0), WrapValidator(_optional_count)
 ]
@@ -111,14 +114,10 @@ class ConversationMessageRecord(BaseModel):
 class TokenUsage(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    input_tokens: int | None = None
-    output_tokens: int | None = None
-    # Keep the original coercion for input totals, but forward only strict counts.
-    cached_input_tokens: Annotated[int, WrapValidator(_optional_count)] | None = None
-    reported_cache_reads: _ReportedCount | None = Field(
-        default=None, validation_alias=AliasPath("cached_input_tokens"), exclude=True
-    )
-    uncached_input_tokens: int | None = None
+    input_tokens: _TokenCount | None = None
+    output_tokens: _TokenCount | None = None
+    cached_input_tokens: _ReportedCount | None = None
+    uncached_input_tokens: _TokenCount | None = None
     reasoning_output_tokens: int | None = None
 
 

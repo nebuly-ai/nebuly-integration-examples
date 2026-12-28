@@ -82,14 +82,16 @@ poetry run python -m langfuse_sync
 
 ## Cache token counts
 
-Each LLM trace carries two optional measurements from its observation's `usageDetails`. Embedding and retrieval traces omit both fields.
+Each generation keeps ordinary input, reads and writes separate. Prefer `usageDetails.input` for ordinary input, even when zero. With no explicit ordinary input and both cache counts known, subtract them once from the same generation’s `usage.input`. Keep unsplit input as before when no cache breakdown exists.
+
+For a partial breakdown, send `usage.input` as `total_input_tokens` if it covers the known components. For example, 10,000 input tokens with 8,500 reads and ambiguous writes leaves ordinary input and writes unknown. No cache count is inferred. Embedding and retrieval traces omit the cache fields and the inclusive total.
 
 | Nebuly field | Accepted Langfuse keys |
 | --- | --- |
 | `cache_read_input_tokens` | `input_cached_tokens`, `input_cache_read`, `input_priority_cache_read`, `input_flex_cache_read`, `cache_read_input_tokens`, `cached_content_token_count` |
 | `cache_write_input_tokens` | `input_cache_write_tokens`, `input_cache_creation`, `input_priority_cache_creation`, `input_flex_cache_creation`, `cache_creation_input_tokens`, `cache_write_tokens`, `input_cache_write`, `cache_write_input_tokens` |
 
-Each count accepts non-negative integers, including zero. Matching aliases count once. If valid aliases disagree, the sync logs a warning and sends `null` for that count. Missing or invalid counts also yield `null`. Input tokens, output tokens and total cost keep their existing values.
+Each count accepts non-negative integers, including zero. Matching aliases count once. If valid aliases disagree, the sync logs a warning and sends `null` for that count. Missing or invalid counts also yield `null`. The sync preserves the generation’s output and supplied cost, including zero.
 
 If `usageDetails` is missing or malformed, the sync sends both cache counts as `null`. It still reads ordinary input and output totals from `usage` and keeps the supplied cost.
 

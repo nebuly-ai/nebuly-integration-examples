@@ -349,11 +349,36 @@ def _cache_count(
     return next(iter(values), None)
 
 
-def _cache_write_count(observation: LangfuseObservation) -> int | None:
-    # Langfuse can subtract lifetime buckets from the generic write count.
-    if any(_cache_values(observation, _CACHE_WRITE_LIFETIME_KEYS)):
-        return None
-    return _cache_count(observation, _CACHE_WRITE_KEYS)
+def _input_count(value: object) -> int | None:
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        else None
+    )
+
+
+def _generation_input(
+    observation: LangfuseObservation,
+    *,
+    reads: int | None,
+    writes: int | None,
+    lifetime: bool,
+) -> tuple[int | None, int | None]:
+    """Return exclusive input and any inclusive total needed for a partial split."""
+    usage = _usage_details(observation)
+    ordinary = _input_count(usage.get("input"))
+    total = _input_count((observation.get("usage") or {}).get("input"))
+    split = lifetime or any(
+        usage.get(key) is not None for key in (*_CACHE_READ_KEYS, *_CACHE_WRITE_KEYS)
+    )
+    # No cache breakdown means the legacy aggregate retains its original meaning.
+    if not split:
+        return (ordinary if ordinary is not None else total), None
+    if total is None or total < (ordinary or 0) + (reads or 0) + (writes or 0):
+        return ordinary, None
+    if reads is None or writes is None:
+        return ordinary, total
+    return (ordinary if ordinary is not None else total - reads - writes), None
 
 
 def _child_observation_ids(observations: list[LangfuseObservation]) -> set[str]:
@@ -424,7 +449,14 @@ def convert_observations_to_traces(
             continue
 
         if obs_type == "GENERATION" or observation.get("model") is not None:
-            input_tokens, output_tokens = _observation_token_counts(observation)
+            _, output_tokens = _observation_token_counts(observation)
+            reads = _cache_count(observation, _CACHE_READ_KEYS)
+            # Langfuse may report only the remainder after lifetime-specific writes.
+            lifetime = any(_cache_values(observation, _CACHE_WRITE_LIFETIME_KEYS))
+            writes = None if lifetime else _cache_count(observation, _CACHE_WRITE_KEYS)
+            input_tokens, total = _generation_input(
+                observation, reads=reads, writes=writes, lifetime=lifetime
+            )
             model = str(
                 observation.get("model") or observation.get("name") or "unknown"
             )
@@ -436,8 +468,9 @@ def convert_observations_to_traces(
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                     cost=_observation_cost_micro_dollars(observation),
-                    cache_read_input_tokens=_cache_count(observation, _CACHE_READ_KEYS),
-                    cache_write_input_tokens=_cache_write_count(observation),
+                    cache_read_input_tokens=reads,
+                    cache_write_input_tokens=writes,
+                    total_input_tokens=total,
                 )
             )
 

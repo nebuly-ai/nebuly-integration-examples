@@ -70,6 +70,7 @@ class LLMTracePayload(TypedDict, total=False):
     input_tokens: int
     output_tokens: int
     cost: int
+    total_input_tokens: int | None
     cache_read_input_tokens: int | None
     cache_write_input_tokens: int | None
 
@@ -103,6 +104,7 @@ class LLMTrace:
     cost: int | None = None
     cache_read_input_tokens: int | None = None
     cache_write_input_tokens: int | None = None
+    total_input_tokens: int | None = None
 
     def to_dict(self) -> LLMTracePayload:
         payload: LLMTracePayload = {
@@ -114,6 +116,8 @@ class LLMTrace:
         }
         if self.input_tokens is not None:
             payload["input_tokens"] = self.input_tokens
+        if self.total_input_tokens is not None:
+            payload["total_input_tokens"] = self.total_input_tokens
         if self.output_tokens is not None:
             payload["output_tokens"] = self.output_tokens
         if self.cost is not None:

@@ -596,7 +596,7 @@ def test_codex_waits_for_turn_record_then_sends_with_cost(
     assert second.sources["codex"].sent == 1
     trace = RecordingNebuly.all_sent[-1]["traces"][-1]
     assert trace["cost"] == 10_000
-    assert trace["input_tokens"] == 5
+    assert trace["input_tokens"] == 3
     assert trace["cache_read_input_tokens"] == 2
     assert trace["cache_write_input_tokens"] is None
 
@@ -847,3 +847,53 @@ def test_dry_run_writes_nothing(
     _patch_run(monkeypatch, transport)
     run_sync(_config(tmp_path, dry_run=True))
     assert not list(tmp_path.glob("**/compliance_store.db"))
+
+
+@pytest.mark.parametrize("reads", [0, 8500])
+def test_office_reply_keeps_cache_reads_across_sync_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reads: int
+) -> None:
+    user = _chat_row(
+        "u",
+        author_type="user",
+        text="hi",
+        created_at=datetime_to_timestamp_str(_ago(minutes_ago=12)),
+    )
+    reply = _chat_row(
+        "a",
+        author_type="assistant",
+        text="ok",
+        previous_message_id="u",
+        created_at=datetime_to_timestamp_str(_ago(minutes_ago=10)),
+    )
+    reply["message"]["token_usage"] = {"cached_input_tokens": reads}
+    first = _make_transport(
+        pages={
+            EVENT_CONVERSATION_MESSAGE: {
+                "data": [{"id": "office"}],
+                "has_more": False,
+                "last_end_time": datetime_to_timestamp_str(_ago(minutes_ago=9)),
+            }
+        },
+        files={"office": [user, reply]},
+    )
+    _patch_run(monkeypatch, first)
+    assert run_sync(_config(tmp_path)).sources["chats"].sent == 0
+
+    _patch_run(
+        monkeypatch,
+        _make_transport(
+            pages={EVENT_CONVERSATION_MESSAGE: {"data": [], "has_more": False}},
+            files={},
+        ),
+    )
+    RecordingNebuly.all_sent.clear()
+    assert (
+        run_sync(_config(tmp_path, interaction_idle_minutes=1)).sources["chats"].sent
+        == 1
+    )
+    [trace] = RecordingNebuly.all_sent[-1]["traces"]
+    assert trace["cache_read_input_tokens"] == reads
+    assert trace["cache_write_input_tokens"] is None
+    assert trace.get("input_tokens") is None
+    assert trace.get("total_input_tokens") is None

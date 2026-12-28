@@ -321,7 +321,7 @@ def test_turn_record_cost_and_classification_tags() -> None:
     assert "cost" not in payload["interaction"]
     llm = payload["traces"][-1]
     assert llm["cost"] == 10_000
-    assert llm["input_tokens"] == 7
+    assert llm["input_tokens"] == 5
     assert llm["output_tokens"] == 11
     assert llm["cache_read_input_tokens"] == 2
     assert llm["cache_write_input_tokens"] is None
@@ -378,12 +378,16 @@ def test_turn_cache_reads_take_precedence_over_distinct_successful_responses(
     [trace] = payload["traces"]
     assert trace["cache_read_input_tokens"] == expected
     assert trace["cache_write_input_tokens"] is None
-    assert (trace["input_tokens"], trace["output_tokens"], trace["cost"]) == (13, 4, 0)
+    # A missing read on one response makes the response breakdown partial.
+    assert trace["input_tokens"] == (None if turn_count is None else 13 - expected)
+    if turn_count is None:
+        assert trace["total_input_tokens"] == 13
+    assert (trace["output_tokens"], trace["cost"]) == (4, 0)
 
 
-@pytest.mark.parametrize(("raw_cache", "input_total"), [("2", 7), (2.0, 7), ("bad", 5)])
-def test_codex_input_fallback_preserves_legacy_totals_without_reporting_coercions(
-    raw_cache: object, input_total: int
+@pytest.mark.parametrize("raw_cache", ["2", 2.0, "bad"])
+def test_explicit_uncached_input_excludes_malformed_cache_counts(
+    raw_cache: object,
 ) -> None:
     turn = _closed_turn(
         [
@@ -403,7 +407,7 @@ def test_codex_input_fallback_preserves_legacy_totals_without_reporting_coercion
 
     assert payload is not None
     [trace] = payload["traces"]
-    assert trace["input_tokens"] == input_total
+    assert trace["input_tokens"] == 5
     assert trace["cache_read_input_tokens"] is None
 
 
@@ -421,10 +425,16 @@ def test_response_cache_reads_exclude_other_models_and_conflicting_calls() -> No
     payload = codex_turn_to_payload(turn, None, anonymize=False)
 
     assert payload is not None
-    [trace] = payload["traces"]
-    assert trace["model"] == "final"
-    assert trace["input_tokens"] == 80
-    assert trace["cache_read_input_tokens"] == 3
+    other, final = payload["traces"]
+    assert (
+        other["model"],
+        other["input_tokens"],
+        other["cache_read_input_tokens"],
+    ) == ("other", 8, 12)
+    assert final["model"] == "final"
+    assert final["input_tokens"] == 17
+    assert final["cache_read_input_tokens"] == 3
+    assert final["total_input_tokens"] == 40
 
 
 @pytest.mark.parametrize("invalid", [True, -1, 12.0, "12", "bad"])
@@ -445,7 +455,8 @@ def test_invalid_response_cache_usage_does_not_reject_the_turn(invalid: object) 
 
     assert payload is not None
     [trace] = payload["traces"]
-    assert trace["input_tokens"] == 15
+    assert trace["input_tokens"] is None
+    assert trace["total_input_tokens"] == 15
     assert trace["cache_read_input_tokens"] is None
     assert trace["cache_write_input_tokens"] is None
 
@@ -506,3 +517,274 @@ def test_skipped_empty_without_output() -> None:
     ]
     turn = _assemble(events, now=_ts(9, 3))[0]
     assert codex_turn_to_payload(turn, None, anonymize=False) is None
+
+
+@pytest.mark.parametrize(
+    ("usage", "ordinary", "reads", "total"),
+    [
+        ({"input_tokens": 10000, "cached_input_tokens": 8500}, 1500, 8500, None),
+        (
+            {"input_tokens": 10, "cached_input_tokens": 10, "uncached_input_tokens": 0},
+            0,
+            10,
+            None,
+        ),
+        (
+            {"input_tokens": 10, "cached_input_tokens": 9, "uncached_input_tokens": 0},
+            0,
+            9,
+            None,
+        ),
+        ({"input_tokens": 8, "cached_input_tokens": 9}, None, 9, None),
+        ({"input_tokens": 10, "uncached_input_tokens": 3}, 3, None, 10),
+        ({"cached_input_tokens": 9}, None, 9, None),
+        ({"input_tokens": 10}, 10, None, None),
+    ],
+)
+def test_codex_response_normalizes_input_before_grouping(
+    usage: dict[str, int],
+    ordinary: int | None,
+    reads: int | None,
+    total: int | None,
+) -> None:
+    turn = _closed_turn(
+        [
+            _log("p", "PROMPT_SENT", prompt_text="q"),
+            *[
+                _log(
+                    event,
+                    "PROMPT_RESPONSE_RECEIVED",
+                    response_text="answer",
+                    call_id="same",
+                    token_usage={**usage, "output_tokens": 4},
+                )
+                for event in ("r1", "r2")
+            ],
+        ]
+    )
+    payload = codex_turn_to_payload(turn, None, anonymize=False)
+    assert payload is not None
+    [trace] = payload["traces"]
+    assert (
+        trace["input_tokens"],
+        trace["cache_read_input_tokens"],
+        trace.get("total_input_tokens"),
+    ) == (ordinary, reads, total)
+    assert trace["output_tokens"] == 4
+    assert trace["cache_write_input_tokens"] is None
+
+
+def test_codex_turn_usage_and_cost_stay_on_matching_model() -> None:
+    turn = _closed_turn(
+        [
+            _log("p", "PROMPT_SENT", prompt_text="q"),
+            _response("r1", "a", 4, model="a"),
+            _response("r2", "a", 5, model="b"),
+        ]
+    )
+    record = CodexTurnRecord(
+        event_id="turn",
+        payload=CodexTurnPayload(
+            turn_id="turn-1",
+            model="a",
+            token_usage=TokenUsage(
+                uncached_input_tokens=0, cached_input_tokens=8, output_tokens=0
+            ),
+            cost_usd=0,
+        ),
+    )
+    payload = codex_turn_to_payload(turn, record, anonymize=False)
+    assert payload is not None
+    first, second = payload["traces"]
+    assert (
+        first["model"],
+        first["input_tokens"],
+        first["cache_read_input_tokens"],
+        first["output_tokens"],
+        first["cost"],
+    ) == ("a", 0, 8, 0, 0)
+    assert (
+        second["model"],
+        second["input_tokens"],
+        second["cache_read_input_tokens"],
+    ) == ("b", 15, 5)
+    assert "cost" not in second
+
+
+def test_codex_conflicting_snapshots_preserve_only_reliable_counts() -> None:
+    turn = _closed_turn(
+        [
+            _log("p", "PROMPT_SENT", prompt_text="q"),
+            _log(
+                "r1",
+                "PROMPT_RESPONSE_RECEIVED",
+                response_text="answer",
+                call_id="a",
+                token_usage={
+                    "input_tokens": 10,
+                    "cached_input_tokens": 4,
+                    "output_tokens": 2,
+                },
+            ),
+            _log(
+                "r2",
+                "PROMPT_RESPONSE_RECEIVED",
+                response_text="answer",
+                call_id="a",
+                token_usage={
+                    "input_tokens": 11,
+                    "cached_input_tokens": 4,
+                    "output_tokens": 2,
+                },
+            ),
+        ]
+    )
+    payload = codex_turn_to_payload(turn, None, anonymize=False)
+    assert payload is not None
+    [trace] = payload["traces"]
+    assert trace["input_tokens"] is None
+    assert trace.get("total_input_tokens") is None
+    assert trace["cache_read_input_tokens"] == 4
+    assert trace["output_tokens"] == 2
+
+
+@pytest.mark.parametrize(
+    ("usage", "reads", "ordinary"),
+    [
+        ({"input_tokens": 20, "cached_input_tokens": 3}, 4, 16),
+        (
+            {"input_tokens": 20, "cached_input_tokens": 3, "uncached_input_tokens": 0},
+            4,
+            0,
+        ),
+        ({"input_tokens": 20, "cached_input_tokens": 3}, 0, 20),
+    ],
+)
+def test_reads_only_turn_preserves_explicit_response_input(
+    usage: dict[str, int], reads: int, ordinary: int
+) -> None:
+    turn = _closed_turn(
+        [
+            _log("p", "PROMPT_SENT", prompt_text="q"),
+            _log(
+                "r",
+                "PROMPT_RESPONSE_RECEIVED",
+                response_text="answer",
+                token_usage=usage,
+            ),
+        ]
+    )
+    record = CodexTurnRecord(
+        event_id="turn",
+        payload=CodexTurnPayload(
+            turn_id="turn-1", token_usage=TokenUsage(cached_input_tokens=reads)
+        ),
+    )
+    payload = codex_turn_to_payload(turn, record, anonymize=False)
+    assert payload is not None
+    [trace] = payload["traces"]
+    assert trace["input_tokens"] == ordinary
+    assert trace["cache_read_input_tokens"] == reads
+
+
+@pytest.mark.parametrize(
+    ("turn_id", "session_id", "model"),
+    [
+        ("turn-2", None, "a"),
+        ("turn-1", "other-session", "a"),
+        ("turn-1", None, "other"),
+        ("turn-1", None, None),
+    ],
+)
+def test_unmatched_turn_usage_is_never_assigned_to_a_response_model(
+    turn_id: str, session_id: str | None, model: str | None
+) -> None:
+    turn = _closed_turn(
+        [
+            _log("p", "PROMPT_SENT", prompt_text="q"),
+            _response("r1", "a", 4, model="a"),
+            _response("r2", "b", 5, model="b"),
+        ]
+    )
+    record = CodexTurnRecord(
+        event_id="turn",
+        payload=CodexTurnPayload(
+            turn_id=turn_id,
+            session_id=session_id,
+            model=model,
+            token_usage=TokenUsage(input_tokens=999, cached_input_tokens=0),
+            cost_usd=1,
+        ),
+    )
+    payload = codex_turn_to_payload(turn, record, anonymize=False)
+    assert payload is not None
+    assert [
+        (trace["input_tokens"], trace["cache_read_input_tokens"])
+        for trace in payload["traces"]
+    ] == [(16, 4), (15, 5)]
+    assert all("cost" not in trace for trace in payload["traces"])
+
+
+def test_codex_missing_response_reads_do_not_create_an_ordinary_count() -> None:
+    turn = _closed_turn(
+        [
+            _log("p", "PROMPT_SENT", prompt_text="q"),
+            _response("r1", "a", 4),
+            _log(
+                "r2",
+                "PROMPT_RESPONSE_RECEIVED",
+                response_text="answer",
+                token_usage={"input_tokens": 10, "uncached_input_tokens": 2},
+            ),
+        ]
+    )
+    payload = codex_turn_to_payload(turn, None, anonymize=False)
+    assert payload is not None
+    [trace] = payload["traces"]
+    assert (
+        trace["input_tokens"],
+        trace["cache_read_input_tokens"],
+        trace["total_input_tokens"],
+    ) == (18, 4, 30)
+
+
+def test_codex_unnamed_call_does_not_inherit_an_unrelated_response_model() -> None:
+    turn = _closed_turn(
+        [
+            _log("p", "PROMPT_SENT", prompt_text="q"),
+            _response("r1", "one", 4, model="a"),
+            _response("r2", "two", 5),
+            _response("r3", "three", 6, model="b"),
+        ]
+    )
+    payload = codex_turn_to_payload(turn, None, anonymize=False)
+    assert payload is not None
+    assert {
+        trace["model"]: trace["cache_read_input_tokens"] for trace in payload["traces"]
+    } == {"a": 4, "unknown": 5, "b": 6}
+
+
+def test_codex_matching_turn_preserves_explicit_ordinary_response_input() -> None:
+    turn = _closed_turn(
+        [
+            _log("p", "PROMPT_SENT", prompt_text="q"),
+            _log(
+                "r",
+                "PROMPT_RESPONSE_RECEIVED",
+                response_text="answer",
+                token_usage={"uncached_input_tokens": 0},
+            ),
+        ]
+    )
+    record = CodexTurnRecord(
+        event_id="turn",
+        payload=CodexTurnPayload(
+            turn_id="turn-1", token_usage=TokenUsage(input_tokens=12)
+        ),
+    )
+    payload = codex_turn_to_payload(turn, record, anonymize=False)
+    assert payload is not None
+    [trace] = payload["traces"]
+    assert trace["input_tokens"] == 0
+    assert trace["total_input_tokens"] == 12
+    assert trace["cache_read_input_tokens"] is None

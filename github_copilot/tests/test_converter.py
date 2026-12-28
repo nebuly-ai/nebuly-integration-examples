@@ -309,6 +309,7 @@ def test_reported_cache_counts_are_grouped_once_per_model(tmp_path: Path) -> Non
     [tool] = [trace for trace in traces if "source" in trace]
     assert "cache_read_input_tokens" not in tool
     assert "cache_write_input_tokens" not in tool
+    assert "total_input_tokens" not in tool
 
 
 def test_out_of_order_calls_match_chronological_result(tmp_path: Path) -> None:

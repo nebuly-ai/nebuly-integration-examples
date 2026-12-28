@@ -544,3 +544,47 @@ def test_record_without_request_id_is_invalid() -> None:
 
     assert isinstance(result, Skipped)
     assert result.reason is RecordSkip.INVALID_BODY
+
+
+@pytest.mark.parametrize(
+    ("envelope", "ordinary", "reads", "writes"),
+    [
+        ({"cacheReadInputTokenCount": 0}, 95, 0, 5),
+        ({"cacheReadInputTokenCount": 60}, 35, 60, 5),
+        ({"cacheWriteInputTokenCount": 0}, 60, 40, 0),
+        ({"cacheReadInputTokenCount": 95, "cacheWriteInputTokenCount": 5}, 0, 95, 5),
+        ({"cacheReadInputTokenCount": 105}, None, 105, 5),
+        ({"inputTokenCount": 0, "cacheReadInputTokenCount": 12}, 0, 12, 5),
+        ({"inputTokenCount": 33}, 33, 40, 5),
+    ],
+)
+def test_openai_prompt_uses_resolved_envelope_and_body_counts_once(
+    envelope: dict[str, int], ordinary: int | None, reads: int, writes: int
+) -> None:
+    record = _openai_record(
+        {
+            "object": "chat.completion",
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": "answer"},
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 11,
+                "prompt_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 5},
+            },
+        },
+        [{"role": "user", "content": "question"}],
+    )
+    record["input"].pop("inputTokenCount", None)
+    record["input"].update(envelope)
+    record["output"].pop("outputTokenCount", None)
+    usage = _parse(record).usage
+    assert (
+        usage.input_tokens,
+        usage.cache_read_tokens,
+        usage.cache_write_tokens,
+        usage.output_tokens,
+    ) == (ordinary, reads, writes, 11)

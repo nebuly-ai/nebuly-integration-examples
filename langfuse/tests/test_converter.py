@@ -298,6 +298,7 @@ def test_cache_counts_stay_on_the_original_generation() -> None:
     for trace in (embedding, retrieval):
         assert "cache_read_input_tokens" not in trace.to_dict()
         assert "cache_write_input_tokens" not in trace.to_dict()
+        assert "total_input_tokens" not in trace.to_dict()
 
 
 def test_wrapper_span_skipped_leaf_span_becomes_retrieval() -> None:
@@ -364,3 +365,66 @@ def test_embedding_trace_and_usage_fallback() -> None:
     assert llm.input_tokens == 4
     assert llm.output_tokens == 1
     assert llm.cost == 2
+
+
+@pytest.mark.parametrize(
+    ("details", "prompt", "ordinary", "total"),
+    [
+        ({"input_cache_read": 8500, "input_cache_write": 500}, 10000, 1000, None),
+        ({"input_cache_read": 8500, "input_cache_write": 0}, 8500, 0, None),
+        (
+            {
+                "input_cache_read": 8500,
+                "input_cached_tokens": 8500,
+                "input_cache_write": 500,
+            },
+            10000,
+            1000,
+            None,
+        ),
+        ({"input_cache_read": 8500}, 10000, None, 10000),
+        ({"input_cache_write": 100}, 10000, None, 10000),
+        ({"input_cache_read": 0}, 0, None, 0),
+        ({"input": 0, "input_cache_read": 8}, 10, 0, 10),
+        ({"input": 3, "input_cache_read": 8}, 10, 3, None),
+        ({"input_cache_read": 8, "input_cache_write": 4}, 10, None, None),
+        ({"input_cache_read": 8, "input_cached_tokens": 4}, 10, None, 10),
+        (
+            {
+                "input_cache_read": 8,
+                "input_cache_creation": 0,
+                "input_cache_creation_5m": 2,
+            },
+            10,
+            None,
+            10,
+        ),
+        ({"input_cache_creation_1h": 20}, None, None, None),
+        ({"input_cache_read": 8}, None, None, None),
+        ({"input": 11}, 10, 11, None),
+        ({}, 10, 10, None),
+    ],
+)
+def test_normalize_generation_input(
+    details: dict[str, int | None],
+    prompt: int | None,
+    ordinary: int | None,
+    total: int | None,
+) -> None:
+    observation: LangfuseObservation = {
+        "type": "GENERATION",
+        "model": "a",
+        "usageDetails": details,
+        "usage": {"output": 100},
+        "calculatedTotalCost": 0,
+    }
+    if prompt is not None:
+        observation["usage"]["input"] = prompt
+    [trace] = convert_observations_to_traces([observation])
+    assert isinstance(trace, LLMTrace)
+    payload = trace.to_dict()
+    assert (payload.get("input_tokens"), payload.get("total_input_tokens")) == (
+        ordinary,
+        total,
+    )
+    assert (payload["output_tokens"], payload["cost"]) == (100, 0)
