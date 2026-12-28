@@ -125,8 +125,8 @@ def _usage(usage: dict[str, Any]) -> TokenUsage | None:
     if not usage:
         return None
     prompt_details = as_dict(usage.get("prompt_tokens_details"))
-    cache_read = as_int(prompt_details.get("cached_tokens")) or 0
-    cache_write = as_int(prompt_details.get("cache_write_tokens")) or 0
+    cache_read = as_int(prompt_details.get("cached_tokens"))
+    cache_write = as_int(prompt_details.get("cache_write_tokens"))
     return TokenUsage(
         input_tokens=None,
         prompt_tokens=as_int(usage.get("prompt_tokens")),

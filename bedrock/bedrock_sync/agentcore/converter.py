@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from bedrock_sync.shared.keys import pseudonymize
 from bedrock_sync.shared.model_names import observed_model_name
 from bedrock_sync.shared.time_utils import datetime_to_timestamp_str
+from bedrock_sync.shared.usage import sum_reported
 
 from . import user_defined
 
@@ -49,16 +50,19 @@ def _model_traces(
     traces = []
     for model, calls in sorted(by_model.items()):
         for call in calls:
-            counts = (
-                call.usage.input_tokens,
-                call.usage.output_tokens,
-                call.usage.cache_read_input_tokens,
-                call.usage.cache_write_input_tokens,
-            )
+            counts = [call.usage.input_tokens, call.usage.output_tokens]
+            counts += [
+                count
+                for count in (
+                    call.usage.cache_read_input_tokens,
+                    call.usage.cache_write_input_tokens,
+                )
+                if count is not None
+            ]
             if any(type(count) is not int or count < 0 for count in counts):
                 raise ValueError("Model usage must be nonnegative integers")
         totals = {
-            name: sum(getattr(call.usage, name) for call in calls)
+            name: sum_reported(getattr(call.usage, name) for call in calls)
             for name in (
                 "input_tokens",
                 "output_tokens",

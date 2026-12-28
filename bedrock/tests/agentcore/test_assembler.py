@@ -396,8 +396,8 @@ def test_optional_cache_counters_may_be_absent_without_losing_model_calls() -> N
     assert actual.readiness == "ready"
     call = next(call for call in actual.model_calls if call.span_id == chat.span_id)
     assert call.usage.input_tokens == attrs["gen_ai.usage.input_tokens"]
-    assert call.usage.cache_read_input_tokens == 0
-    assert call.usage.cache_write_input_tokens == 0
+    assert call.usage.cache_read_input_tokens is None
+    assert call.usage.cache_write_input_tokens is None
     assert len(actual.model_calls) == len(
         assemble(source, records).interactions[0].model_calls
     )

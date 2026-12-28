@@ -21,6 +21,8 @@ from .models import (
 from .openai_body import BodyFormatError, ParsedBody, parse_call_bodies
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from .entra import EntraDirectory
 
 MAX_CONTENT_CHARS = 8000
@@ -86,6 +88,15 @@ def _tool_names(parsed_calls: list[ParsedBody]) -> list[str]:
     return sorted(names)
 
 
+def _sum_reported(counts: Iterable[int | None]) -> int | None:
+    """Sum the reported counts; ``None`` when no call reported one.
+
+    Nebuly reads 0 as a measured zero and null as "not reported".
+    """
+    reported = [count for count in counts if count is not None]
+    return sum(reported) if reported else None
+
+
 def _llm_traces(
     parsed_calls: list[ParsedBody], user_input: str
 ) -> list[dict[str, Any]]:
@@ -116,12 +127,12 @@ def _llm_traces(
                 (parsed.usage.output_tokens if parsed.usage else 0)
                 for parsed in usage_calls
             ),
-            "cache_read_input_tokens": sum(
-                (parsed.usage.cache_read_tokens if parsed.usage else 0)
+            "cache_read_input_tokens": _sum_reported(
+                (parsed.usage.cache_read_tokens if parsed.usage else None)
                 for parsed in usage_calls
             ),
-            "cache_write_input_tokens": sum(
-                (parsed.usage.cache_write_tokens if parsed.usage else 0)
+            "cache_write_input_tokens": _sum_reported(
+                (parsed.usage.cache_write_tokens if parsed.usage else None)
                 for parsed in usage_calls
             ),
         }

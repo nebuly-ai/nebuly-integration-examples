@@ -50,8 +50,9 @@ class ParseResult:
 class TokenUsage:
     input_tokens: int
     output_tokens: int
-    cache_read_input_tokens: int
-    cache_write_input_tokens: int
+    # None when the span has no such counter
+    cache_read_input_tokens: int | None
+    cache_write_input_tokens: int | None
 
 
 @dataclass(frozen=True)

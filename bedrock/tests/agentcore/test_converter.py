@@ -178,3 +178,38 @@ def test_interaction_with_warnings_is_sent_with_what_could_be_read() -> None:
         snapshot_to_payload(
             replace(degraded, input=None), source=source, config=config(), context={}
         )
+
+
+@pytest.mark.parametrize(
+    ("counts", "expected"),
+    [
+        ([None, None], None),
+        ([0, None], 0),
+        ([None, 5], 5),
+        ([3, 4], 7),
+    ],
+)
+def test_unreported_cache_counts_are_null(
+    counts: list[int | None], expected: int | None
+) -> None:
+    source, item = snapshot(load())
+    call = item.model_calls[0]
+    calls = tuple(
+        replace(
+            call,
+            span_id=f"{index:016x}",
+            usage=replace(
+                call.usage, cache_read_input_tokens=count, cache_write_input_tokens=None
+            ),
+        )
+        for index, count in enumerate(counts)
+    )
+
+    payload = snapshot_to_payload(
+        replace(item, model_calls=calls), source=source, config=config(), context={}
+    )
+
+    [trace] = [trace for trace in payload["traces"] if "model" in trace]
+    assert trace["cache_read_input_tokens"] == expected
+    assert trace["cache_write_input_tokens"] is None
+    assert trace["input_tokens"] == 2 * call.usage.input_tokens

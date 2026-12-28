@@ -63,8 +63,9 @@ class StopReason(StrEnum):
 class TokenUsage:
     input_tokens: int = 0
     output_tokens: int = 0
-    cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
+    # None when the response did not report the count
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
 
 
 def canonical_json(value: object) -> str:

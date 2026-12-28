@@ -92,7 +92,7 @@ A blocked trace waits in the state and is checked again on every run. So does a 
 | `interaction.time_start` / `time_end` | Start and end of the agent span |
 | `interaction.end_user` | The actor id, or its pseudonym ([End user](../../README.md#end-user)) |
 | `interaction.tags` | `agentcore.status` (`ok`, `error`, or `unknown` when the agent span has no final status), `tools used` |
-| LLM traces | One per model, with the tokens of every model call (sub-agents included), counted once. `input_tokens` excludes cached prompt tokens, sent as `cache_read_input_tokens` and `cache_write_input_tokens` |
+| LLM traces | One per model, with the tokens of every model call (sub-agents included), counted once. `input_tokens` excludes cached prompt tokens, sent as `cache_read_input_tokens` and `cache_write_input_tokens`. Each cache count sums the calls that reported it, and is `null` when none did |
 | Tool traces | One per tool call of the main agent, with its input and result. Tools a sub-agent calls stay inside the tool call that launched it |
 
 The model is the one recorded on the model call spans, not the agent configuration. Texts (input, output, model outputs, tool inputs and results) are cut at 8000 characters (`MAX_CONTENT_CHARS` in `user_defined.py`).
