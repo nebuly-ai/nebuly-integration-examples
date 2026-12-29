@@ -458,3 +458,75 @@ def test_normalize_generation_input(
     assert payload.get("input_tokens") == expected
     assert "total_input_tokens" not in payload
     assert (payload["output_tokens"], payload["cost"]) == (100, 0)
+
+
+def _converted_usage(details: dict[str, int], *, prompt: int) -> LLMTrace:
+    observation = cast(
+        LangfuseObservation,
+        {
+            "type": "GENERATION",
+            "model": "a",
+            "usageDetails": details,
+            "usage": {"input": prompt},
+        },
+    )
+    [call] = convert_observations_to_traces([observation])
+    assert isinstance(call, LLMTrace)
+    return call
+
+
+@pytest.mark.parametrize(
+    ("bucket", "count", "ordinary"),
+    [
+        ("input_text_tokens", 1500, 0),
+        ("input_audio_tokens", 200, 1300),
+        ("input_audio", 200, 1300),
+    ],
+)
+def test_complete_split_keeps_uncached_buckets(
+    bucket: str, count: int, ordinary: int
+) -> None:
+    """A complete cache split must not drop tokens held in other buckets."""
+    details = {
+        "input": ordinary,
+        bucket: count,
+        "input_cached_tokens": 8500,
+        "input_cache_write_tokens": 0,
+    }
+
+    call = _converted_usage(details, prompt=10000)
+
+    assert call.input_tokens == 1500
+    assert call.cache_read_input_tokens == 8500
+    assert call.cache_write_input_tokens == 0
+
+
+@pytest.mark.parametrize(
+    ("tier", "ordinary", "prompt"), [("priority", 10000, 20000), ("flex", 0, 10000)]
+)
+@pytest.mark.parametrize(
+    ("reads", "writes", "expected"),
+    [(8500, None, 1500), (8500, 0, 1500), (8500, 500, 1000), (0, None, 10000)],
+)
+def test_service_tier_input_comes_from_the_tier_count(
+    tier: str,
+    ordinary: int,
+    prompt: int,
+    reads: int,
+    writes: int | None,
+    expected: int,
+) -> None:
+    """Priority repeats the prompt in `input`; flex leaves `input` at zero."""
+    details = {
+        "input": ordinary,
+        f"input_{tier}": 10000 - reads,
+        f"input_{tier}_cache_read": reads,
+    }
+    if writes is not None:
+        details[f"input_{tier}_cache_creation"] = writes
+
+    call = _converted_usage(details, prompt=prompt + (writes or 0))
+
+    assert call.input_tokens == expected
+    assert call.cache_read_input_tokens == reads
+    assert call.cache_write_input_tokens == writes

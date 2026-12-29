@@ -357,6 +357,24 @@ def _input_count(value: object) -> int | None:
     )
 
 
+def _tier_input(usage: dict[str, int | None], writes: int | None) -> int | None:
+    """OpenAI tier counts hold every token not read from cache, writes included."""
+    for key in ("input_priority", "input_flex"):
+        count = _input_count(usage.get(key))
+        if count is not None and count >= (writes or 0):
+            return count - (writes or 0)
+    return None
+
+
+def _uncached_buckets(usage: dict[str, int | None]) -> int:
+    """Sum the input buckets, such as audio, that Langfuse moves out of `input`."""
+    return sum(
+        _input_count(value) or 0
+        for key, value in usage.items()
+        if key.startswith("input_") and "cache" not in key and "ephemeral" not in key
+    )
+
+
 def _generation_input(
     observation: LangfuseObservation,
     *,
@@ -365,10 +383,13 @@ def _generation_input(
 ) -> int | None:
     """Use the full prompt minus verified cache counts unless the split is complete."""
     usage = _usage_details(observation)
+    tier_input = _tier_input(usage, writes)
+    if tier_input is not None:
+        return tier_input
     ordinary = _input_count(usage.get("input"))
     total = _input_count((observation.get("usage") or {}).get("input"))
     if ordinary is not None and reads is not None and writes is not None:
-        return ordinary
+        return ordinary + _uncached_buckets(usage)
     cached = (reads or 0) + (writes or 0)
     if total is None or total < cached + (ordinary or 0):
         return ordinary
