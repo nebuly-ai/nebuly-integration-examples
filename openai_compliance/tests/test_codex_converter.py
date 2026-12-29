@@ -675,6 +675,336 @@ def test_single_response_model_keeps_turn_usage_and_cost_across_aliases(
     assert trace["output_tokens"] == 100
 
 
+def _multi_model_payload(
+    responses: list[tuple[str, TokenUsage | None]],
+    *,
+    usage: TokenUsage,
+    cost: float | None = 0.04,
+    model: str = "a",
+) -> dict[str, Any]:
+    turn = _closed_turn(
+        [
+            _log("p", "PROMPT_SENT", prompt_text="q"),
+            *[
+                _log(
+                    f"r{i}",
+                    "PROMPT_RESPONSE_RECEIVED",
+                    response_text=f"answer {i}",
+                    call_id=f"call{i}",
+                    model=name,
+                    token_usage=counters,
+                )
+                for i, (name, counters) in enumerate(responses)
+            ],
+        ]
+    )
+    record = CodexTurnRecord(
+        event_id="record",
+        payload=CodexTurnPayload(
+            turn_id="turn-1",
+            session_id="sess-1",
+            model=model,
+            token_usage=usage,
+            cost_usd=cost,
+        ),
+    )
+    payload = codex_turn_to_payload(turn, record, anonymize=False)
+    assert payload is not None
+    return payload
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        None,
+        TokenUsage(input_tokens=4000, output_tokens=40),
+        TokenUsage(cached_input_tokens=1000),
+        TokenUsage(input_tokens=4000, cached_input_tokens=1000),
+        TokenUsage(uncached_input_tokens=3000, output_tokens=40),
+    ],
+)
+@pytest.mark.parametrize("cost", [None, 0.0, 0.04])
+def test_only_incomplete_model_gets_the_remaining_turn_counts(
+    second: TokenUsage | None, cost: float | None
+) -> None:
+    """FSTCK-1297: a partial response lost the balance of a matched turn."""
+    first = TokenUsage(input_tokens=6000, cached_input_tokens=2000, output_tokens=60)
+    payload = _multi_model_payload(
+        [("a", first), ("b", second)],
+        usage=TokenUsage(
+            uncached_input_tokens=7000, cached_input_tokens=3000, output_tokens=100
+        ),
+        cost=cost,
+        model="b",
+    )
+    traces = payload["traces"]
+    assert [
+        (
+            t["model"],
+            t["input_tokens"],
+            t["cache_read_input_tokens"],
+            t["output_tokens"],
+        )
+        for t in traces
+    ] == [("a", 4000, 2000, 60), ("b", 3000, 1000, 40)]
+    if cost is None:
+        assert all("cost" not in t for t in traces)
+    else:
+        assert [t["cost"] for t in traces] == [0, round(cost * 1_000_000)]
+
+
+@pytest.mark.parametrize("cost", [None, 0.0, 0.04])
+@pytest.mark.parametrize("with_inputs", [False, True])
+def test_unsplittable_turn_keeps_one_total_without_guessing_model_shares(
+    cost: float | None, *, with_inputs: bool
+) -> None:
+    """FSTCK-1297: the turn's only usable counters were discarded."""
+    responses = [
+        (
+            "a",
+            TokenUsage(input_tokens=6000, cached_input_tokens=2000)
+            if with_inputs
+            else None,
+        ),
+        (
+            "b",
+            TokenUsage(input_tokens=4000, cached_input_tokens=1000)
+            if with_inputs
+            else None,
+        ),
+    ]
+    payload = _multi_model_payload(
+        responses,
+        usage=TokenUsage(
+            uncached_input_tokens=7000, cached_input_tokens=3000, output_tokens=100
+        ),
+        cost=cost,
+    )
+    [trace] = payload["traces"]
+    assert trace["model"] == "unknown"
+    assert payload["interaction"]["tags"]["models"] == "a,b"
+    assert trace["output"] == payload["interaction"]["output"] == "answer 0\nanswer 1"
+    assert (trace["input_tokens"], trace["cache_read_input_tokens"]) == (7000, 3000)
+    assert trace["output_tokens"] == 100
+    assert trace["cache_write_input_tokens"] is None
+    assert "total_input_tokens" not in trace
+    if cost is None:
+        assert "cost" not in trace
+    else:
+        assert trace["cost"] == round(cost * 1_000_000)
+
+
+@pytest.mark.parametrize(("owner", "costs"), [("a", [40_000, 0]), ("b", [0, 40_000])])
+def test_only_unresolved_models_share_the_turn_balance(
+    owner: str, costs: list[int]
+) -> None:
+    first = TokenUsage(input_tokens=6000, cached_input_tokens=2000, output_tokens=60)
+    payload = _multi_model_payload(
+        [("a", first), ("b", None), ("c", None)],
+        usage=TokenUsage(
+            input_tokens=10000, cached_input_tokens=3000, output_tokens=100
+        ),
+        model=owner,
+    )
+    assert payload["interaction"]["tags"]["models"] == "a,b,c"
+    assert [
+        (
+            t["model"],
+            t["input_tokens"],
+            t["cache_read_input_tokens"],
+            t["output_tokens"],
+        )
+        for t in payload["traces"]
+    ] == [("a", 4000, 2000, 60), ("unknown", 3000, 1000, 40)]
+    assert [t["cost"] for t in payload["traces"]] == costs
+
+
+def test_partial_turn_keeps_reported_zero_and_ignores_too_small_counters() -> None:
+    first = TokenUsage(input_tokens=6000, cached_input_tokens=2000, output_tokens=60)
+    payload = _multi_model_payload(
+        [("a", first), ("b", TokenUsage(cached_input_tokens=0))],
+        usage=TokenUsage(
+            uncached_input_tokens=3000, cached_input_tokens=3000, output_tokens=100
+        ),
+    )
+    a, b = payload["traces"]
+    assert (a["input_tokens"], a["cache_read_input_tokens"], a["output_tokens"]) == (
+        4000,
+        2000,
+        60,
+    )
+    assert (b["input_tokens"], b["cache_read_input_tokens"], b["output_tokens"]) == (
+        None,
+        0,
+        40,
+    )
+
+
+def test_missing_response_on_the_same_model_keeps_its_share_of_the_turn() -> None:
+    first = TokenUsage(input_tokens=6000, cached_input_tokens=2000, output_tokens=60)
+    part = TokenUsage(input_tokens=1000, cached_input_tokens=200, output_tokens=20)
+    payload = _multi_model_payload(
+        [("a", first), ("b", part), ("b", None)],
+        usage=TokenUsage(
+            input_tokens=10000, cached_input_tokens=3000, output_tokens=100
+        ),
+    )
+    a, b = payload["traces"]
+    assert (a["input_tokens"], a["cache_read_input_tokens"], a["output_tokens"]) == (
+        4000,
+        2000,
+        60,
+    )
+    assert (b["input_tokens"], b["cache_read_input_tokens"], b["output_tokens"]) == (
+        3000,
+        1000,
+        40,
+    )
+
+
+@pytest.mark.parametrize(("total", "expected"), [(None, None), (10000, 3000)])
+def test_recovered_reads_exceeding_inclusive_input_do_not_imply_zero(
+    total: int | None, expected: int | None
+) -> None:
+    payload = _multi_model_payload(
+        [
+            ("a", TokenUsage(input_tokens=6000, cached_input_tokens=2000)),
+            ("b", TokenUsage(input_tokens=500)),
+        ],
+        usage=TokenUsage(input_tokens=total, cached_input_tokens=3000),
+    )
+    a, b = payload["traces"]
+    assert a["input_tokens"] == 4000
+    assert b["cache_read_input_tokens"] == 1000
+    assert b["input_tokens"] == expected
+
+
+def test_combined_reads_may_overlap_only_part_of_an_inclusive_prompt() -> None:
+    """FSTCK-1297: some recovered reads can belong to the exclusive response."""
+    payload = _multi_model_payload(
+        [
+            ("a", TokenUsage(input_tokens=6000, output_tokens=60)),
+            ("b", TokenUsage(uncached_input_tokens=3000, output_tokens=40)),
+        ],
+        usage=TokenUsage(
+            input_tokens=10000, cached_input_tokens=3000, output_tokens=100
+        ),
+    )
+    [trace] = payload["traces"]
+    assert (
+        trace["model"],
+        trace["input_tokens"],
+        trace["cache_read_input_tokens"],
+    ) == ("unknown", 7000, 3000)
+
+
+def test_pooled_output_stays_in_response_order_and_preserves_model_names() -> None:
+    payload = _multi_model_payload(
+        [
+            ("a", None),
+            (
+                "b",
+                TokenUsage(input_tokens=200, cached_input_tokens=50, output_tokens=5),
+            ),
+            ("c", None),
+            ("a", None),
+        ],
+        usage=TokenUsage(input_tokens=1000, cached_input_tokens=300, output_tokens=20),
+    )
+    pooled, complete = payload["traces"]
+    assert pooled["output"] == "answer 0\nanswer 2\nanswer 3"
+    assert complete["output"] == "answer 1"
+    assert payload["interaction"]["tags"]["models"] == "a,b,c"
+    assert (
+        pooled["input_tokens"],
+        pooled["cache_read_input_tokens"],
+        pooled["output_tokens"],
+    ) == (550, 250, 15)
+
+
+def test_zero_balance_keeps_individually_resolved_models() -> None:
+    payload = _multi_model_payload(
+        [
+            ("a", TokenUsage(input_tokens=6, output_tokens=4)),
+            ("b", TokenUsage(input_tokens=4, output_tokens=1)),
+        ],
+        usage=TokenUsage(input_tokens=10, cached_input_tokens=0, output_tokens=5),
+    )
+    assert [
+        (t["model"], t["input_tokens"], t["cache_read_input_tokens"])
+        for t in payload["traces"]
+    ] == [("a", 6, 0), ("b", 4, 0)]
+
+
+def test_no_turn_counters_leaves_unmeasured_responses_separate() -> None:
+    payload = _multi_model_payload(
+        [("a", None), ("b", None)],
+        usage=TokenUsage(),
+        cost=None,
+    )
+    assert [t["model"] for t in payload["traces"]] == ["a", "b"]
+    assert all(t["input_tokens"] is None and "cost" not in t for t in payload["traces"])
+    assert "models" not in payload["interaction"]["tags"]
+
+
+def test_pooled_balance_keeps_an_existing_unnamed_response() -> None:
+    payload = _multi_model_payload(
+        [
+            ("a", TokenUsage(input_tokens=6000, output_tokens=60)),
+            ("b", TokenUsage(input_tokens=4000, output_tokens=40)),
+            (
+                "unknown",
+                TokenUsage(input_tokens=100, cached_input_tokens=20, output_tokens=10),
+            ),
+        ],
+        usage=TokenUsage(
+            input_tokens=10100, cached_input_tokens=3020, output_tokens=110
+        ),
+    )
+    [trace] = payload["traces"]
+    assert (
+        trace["input_tokens"],
+        trace["cache_read_input_tokens"],
+        trace["output_tokens"],
+    ) == (7080, 3020, 110)
+
+
+def test_codex_snapshot_without_counters_does_not_open_a_second_gap() -> None:
+    turn = _closed_turn(
+        [
+            _log("p", "PROMPT_SENT", prompt_text="q"),
+            _response("r", "same", 4, model="a"),
+            _log(
+                "snap",
+                "PROMPT_RESPONSE_RECEIVED",
+                response_text="first",
+                call_id="same",
+                model="a",
+            ),
+            _log(
+                "other",
+                "PROMPT_RESPONSE_RECEIVED",
+                response_text="second",
+                call_id="other",
+                model="b",
+            ),
+        ]
+    )
+    record = CodexTurnRecord(
+        event_id="record",
+        payload=CodexTurnPayload(
+            turn_id="turn-1",
+            token_usage=TokenUsage(input_tokens=50, cached_input_tokens=9),
+        ),
+    )
+    payload = codex_turn_to_payload(turn, record, anonymize=False)
+    assert payload is not None
+    assert [
+        (t["model"], t["input_tokens"], t["cache_read_input_tokens"])
+        for t in payload["traces"]
+    ] == [("a", 16, 4), ("b", 25, 5)]
+
+
 def test_codex_conflicting_snapshots_preserve_only_reliable_counts() -> None:
     turn = _closed_turn(
         [

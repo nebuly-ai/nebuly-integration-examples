@@ -9,16 +9,17 @@ from typing import TYPE_CHECKING, Any
 
 from . import user_defined
 from .chat_converter import truncate_text
+from .codex_usage import model_counts
 from .config import datetime_to_timestamp_str
 from .entra import EntraDirectory, apply_directory_segments, apply_directory_tags
 from .models import CodexLogRecord, TokenUsage
-from .token_usage import TokenCounts, remaining_input
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from .models import CodexEventDetails, CodexTurnRecord
     from .store import StoredCodexEvent
+    from .token_usage import TokenCounts
 
 ASSEMBLY_EVENT_TYPES = frozenset(
     {
@@ -317,70 +318,26 @@ def _response_usage(snapshots: list[TokenUsage]) -> TokenUsage:
     )
 
 
-def _sum_reported(values: Iterable[int | None]) -> int | None:
-    reported = [value for value in values if value is not None]
-    return sum(reported) if reported else None
-
-
-def _model_counts(
-    records: list[CodexLogRecord],
-    usage: TokenUsage | None,
-) -> TokenCounts:
+def _response_calls(
+    records: list[CodexLogRecord], *, include_missing: bool
+) -> list[TokenUsage]:
+    # A call with no counters is still a gap, even alongside measured calls.
     by_call: dict[str, list[TokenUsage]] = defaultdict(list)
     for record in records:
         details = record.event_details
+        call_id = (details.call_id if details else None) or record.event_id
+        snapshots = by_call[call_id]
         if details and details.token_usage:
-            by_call[details.call_id or record.event_id].append(details.token_usage)
-    calls = [_response_usage(group) for group in by_call.values()]
-    reads = _sum_reported(c.cached_input_tokens for c in calls)
-    output = _sum_reported(c.output_tokens for c in calls)
-    if usage is not None and usage.output_tokens is not None:
-        output = usage.output_tokens
-
-    if usage is None or (
-        usage.input_tokens is None
-        and usage.uncached_input_tokens is None
-        and usage.cached_input_tokens is None
-    ):
-        # Each call may have a different split, even on the same model.
-        inputs = _sum_reported(
-            remaining_input(
-                ordinary=c.uncached_input_tokens,
-                reads=c.cached_input_tokens,
-                total=c.input_tokens,
-            )
-            for c in calls
-        )
-        return TokenCounts(inputs, reads, output)
-
-    # Partial response counts are lower bounds. Only a complete split can
-    # replace a reliable turn balance with the explicit ordinary count.
-    partial = False
-    if usage.cached_input_tokens is not None:
-        reads = usage.cached_input_tokens
-    else:
-        partial = any(c.cached_input_tokens is None for c in calls)
-    ordinary = usage.uncached_input_tokens
-    if ordinary is None:
-        ordinary = _sum_reported(c.uncached_input_tokens for c in calls)
-        partial = partial or any(c.uncached_input_tokens is None for c in calls)
-    total = usage.input_tokens
-    if total is None and all(c.input_tokens is not None for c in calls):
-        total = _sum_reported(c.input_tokens for c in calls)
-    inputs = remaining_input(
-        ordinary=ordinary,
-        reads=reads,
-        total=total,
-        partial=partial,
-    )
-    return TokenCounts(inputs, reads, output)
+            snapshots.append(details.token_usage)
+    return [
+        _response_usage(group) for group in by_call.values() if group or include_missing
+    ]
 
 
-def _model_usage(
-    turn: CodexTurn, turn_record: CodexTurnRecord | None
-) -> list[CodexModelUsage]:
+def _response_models(
+    turn: CodexTurn, reported_model: str | None
+) -> list[tuple[str, CodexLogRecord]]:
     records = [r for r in turn.responses if not _is_error_response(r)]
-    reported_model = turn_record.payload.model if turn_record else None
     named_models = {
         r.event_details.model
         for r in records
@@ -394,35 +351,42 @@ def _model_usage(
             turn.prompt.event_details.model if turn.prompt.event_details else None
         )
         fallback = reported_model or prompt_model or "unknown"
+    return [
+        ((r.event_details.model if r.event_details else None) or fallback, r)
+        for r in records
+    ]
+
+
+def _model_usage(
+    turn: CodexTurn, turn_record: CodexTurnRecord | None
+) -> tuple[list[CodexModelUsage], list[str]]:
+    payload = turn_record.payload if turn_record else None
+    reported_model = payload.model if payload else None
+    responses = _response_models(turn, reported_model)
     groups: dict[str, list[CodexLogRecord]] = defaultdict(list)
-    for record in records:
-        model = record.event_details.model if record.event_details else None
-        groups[model or fallback].append(record)
-    # A matched turn covers all responses, even if its model is an alias.
-    # With several models only the responses have per-model token counts.
-    usage = (
-        turn_record.payload.token_usage if turn_record and len(groups) == 1 else None
-    )
+    for name, record in responses:
+        groups[name].append(record)
+    turn_usage = payload.token_usage if payload else None
+    calls = {
+        name: _response_calls(group, include_missing=len(groups) > 1)
+        for name, group in groups.items()
+    }
+    counts, pooled = model_counts(calls, turn_usage)
+
+    # Keep the cost with its original owner, even when that response is pooled.
+    owner = reported_model if reported_model in groups else next(iter(groups), None)
+    cost_model = "unknown" if owner in pooled else owner
     turn_cost = _micro_cost(turn_record)
-    # The API takes cost per trace. Book the turn once and suppress additional
-    # estimates on the other traces only when the turn has a supplied cost.
-    cost_model = (
-        reported_model if reported_model in groups else next(iter(groups), None)
-    )
+    outputs: dict[str, list[str]] = defaultdict(list)
+    for name, record in responses:
+        if text := response_text(record.event_details):
+            outputs["unknown" if name in pooled else name].append(text)
+
     result = []
-    for model, group in groups.items():
+    for model, tokens in counts.items():
         cost = turn_cost if model == cost_model or turn_cost is None else 0
-        result.append(
-            CodexModelUsage(
-                model,
-                "\n".join(
-                    text for r in group if (text := response_text(r.event_details))
-                ),
-                _model_counts(group, usage),
-                cost,
-            )
-        )
-    return result
+        result.append(CodexModelUsage(model, "\n".join(outputs[model]), tokens, cost))
+    return result, list(groups) if pooled else []
 
 
 def _micro_cost(turn_record: CodexTurnRecord | None) -> int | None:
@@ -458,11 +422,14 @@ def codex_turn_to_payload(
         or turn_record.payload.session_id not in (None, turn.session_id)
     ):
         turn_record = None
+    models, source_models = _model_usage(turn, turn_record)
     tags = apply_directory_tags(
         user_defined.build_codex_tags(turn, turn_record),
         directory,
         email,
     )
+    if source_models:
+        tags.setdefault("models", ",".join(source_models))
     time_start = datetime_to_timestamp_str(_event_time(turn.prompt))
     last_times = [_event_time(turn.prompt)]
     for row in turn.responses + turn.tool_calls:
@@ -484,9 +451,7 @@ def codex_turn_to_payload(
 
     return {
         "interaction": interaction,
-        "traces": user_defined.build_codex_traces(
-            turn, models=_model_usage(turn, turn_record)
-        ),
+        "traces": user_defined.build_codex_traces(turn, models=models),
         "user_feedback": user_defined.build_codex_user_feedback(turn),
         "anonymize": anonymize,
     }
