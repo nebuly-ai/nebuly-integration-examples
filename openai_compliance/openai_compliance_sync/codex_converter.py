@@ -398,22 +398,28 @@ def _model_usage(
     for record in records:
         model = record.event_details.model if record.event_details else None
         groups[model or fallback].append(record)
-    # A model-less turn cannot attribute usage across different models.
-    target = reported_model or (fallback if len(groups) == 1 else None)
+    # A matched turn covers all responses, even if its model is an alias.
+    # With several models only the responses have per-model token counts.
+    usage = (
+        turn_record.payload.token_usage if turn_record and len(groups) == 1 else None
+    )
+    turn_cost = _micro_cost(turn_record)
+    # The API takes cost per trace. Book the turn once and suppress additional
+    # estimates on the other traces only when the turn has a supplied cost.
+    cost_model = (
+        reported_model if reported_model in groups else next(iter(groups), None)
+    )
     result = []
     for model, group in groups.items():
-        record_for_model = turn_record if model == target else None
-        counts = _model_counts(
-            group, record_for_model.payload.token_usage if record_for_model else None
-        )
+        cost = turn_cost if model == cost_model or turn_cost is None else 0
         result.append(
             CodexModelUsage(
                 model,
                 "\n".join(
                     text for r in group if (text := response_text(r.event_details))
                 ),
-                counts,
-                _micro_cost(record_for_model),
+                _model_counts(group, usage),
+                cost,
             )
         )
     return result

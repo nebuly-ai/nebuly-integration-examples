@@ -572,41 +572,107 @@ def test_codex_response_normalizes_input_before_grouping(
     assert trace["cache_write_input_tokens"] is None
 
 
-def test_codex_turn_usage_and_cost_stay_on_matching_model() -> None:
+@pytest.mark.parametrize(
+    ("turn_model", "turn_cost", "expected_costs"),
+    [
+        ("a", 0.04, (40_000, 0)),
+        ("b", 0.04, (0, 40_000)),
+        ("b", 0.0, (0, 0)),
+        ("other", 0.04, (40_000, 0)),
+        (None, 0.04, (40_000, 0)),
+        ("a", None, (None, None)),
+    ],
+)
+def test_multi_model_turn_uses_response_counts_and_charges_turn_once(
+    turn_model: str | None,
+    turn_cost: float | None,
+    expected_costs: tuple[int | None, int | None],
+) -> None:
+    """FSTCK-1297: adding a second response to the turn total counted it twice."""
     turn = _closed_turn(
         [
             _log("p", "PROMPT_SENT", prompt_text="q"),
-            _response("r1", "a", 4, model="a"),
-            _response("r2", "a", 5, model="b"),
+            *[
+                _log(
+                    event,
+                    "PROMPT_RESPONSE_RECEIVED",
+                    response_text="answer",
+                    call_id="same",
+                    model=model,
+                    token_usage=TokenUsage(
+                        input_tokens=total,
+                        cached_input_tokens=reads,
+                        output_tokens=output,
+                    ),
+                )
+                for event, model, total, reads, output in [
+                    ("r1", "a", 6000, 2000, 60),
+                    ("snapshot", "a", 6000, 2000, 60),
+                    ("r2", "b", 4000, 1000, 40),
+                ]
+            ],
         ]
     )
     record = CodexTurnRecord(
         event_id="turn",
         payload=CodexTurnPayload(
             turn_id="turn-1",
-            model="a",
+            model=turn_model,
             token_usage=TokenUsage(
-                uncached_input_tokens=0, cached_input_tokens=8, output_tokens=0
+                uncached_input_tokens=7000, cached_input_tokens=3000, output_tokens=100
             ),
-            cost_usd=0,
+            cost_usd=turn_cost,
         ),
     )
     payload = codex_turn_to_payload(turn, record, anonymize=False)
     assert payload is not None
-    first, second = payload["traces"]
-    assert (
-        first["model"],
-        first["input_tokens"],
-        first["cache_read_input_tokens"],
-        first["output_tokens"],
-        first["cost"],
-    ) == ("a", 0, 8, 0, 0)
-    assert (
-        second["model"],
-        second["input_tokens"],
-        second["cache_read_input_tokens"],
-    ) == ("b", 15, 5)
-    assert "cost" not in second
+    assert [
+        (
+            t["model"],
+            t["input_tokens"],
+            t["cache_read_input_tokens"],
+            t["output_tokens"],
+        )
+        for t in payload["traces"]
+    ] == [("a", 4000, 2000, 60), ("b", 3000, 1000, 40)]
+    assert tuple(t.get("cost") for t in payload["traces"]) == expected_costs
+    if turn_cost is None:
+        assert all("cost" not in t for t in payload["traces"])
+
+
+@pytest.mark.parametrize(("cost", "expected"), [(0.04, 40_000), (0.0, 0)])
+def test_single_response_model_keeps_turn_usage_and_cost_across_aliases(
+    cost: float, expected: int
+) -> None:
+    """FSTCK-1297: a versioned response model lost the matched turn's cost."""
+    model = "gpt-5-codex-2026-01-15"
+    turn = _closed_turn(
+        [
+            _log("p", "PROMPT_SENT", prompt_text="q"),
+            _response("r1", "one", 4, model=model),
+            _response("r2", "two", 5, model=model),
+            _response("r3", "failed", 6, model="other", status="failed"),
+        ]
+    )
+    record = CodexTurnRecord(
+        event_id="turn",
+        payload=CodexTurnPayload(
+            turn_id="turn-1",
+            session_id="sess-1",
+            model="gpt-5-codex",
+            token_usage=TokenUsage(
+                uncached_input_tokens=7000, cached_input_tokens=3000, output_tokens=100
+            ),
+            cost_usd=cost,
+        ),
+    )
+    payload = codex_turn_to_payload(turn, record, anonymize=False)
+    assert payload is not None
+    [trace] = payload["traces"]
+    assert trace["model"] == model
+    assert trace["cost"] == expected
+    assert (trace["input_tokens"], trace["cache_read_input_tokens"]) == (7000, 3000)
+    assert trace["output_tokens"] == 100
 
 
 def test_codex_conflicting_snapshots_preserve_only_reliable_counts() -> None:
@@ -686,16 +752,14 @@ def test_reads_only_turn_preserves_explicit_response_input(
 
 
 @pytest.mark.parametrize(
-    ("turn_id", "session_id", "model"),
+    ("turn_id", "session_id"),
     [
-        ("turn-2", None, "a"),
-        ("turn-1", "other-session", "a"),
-        ("turn-1", None, "other"),
-        ("turn-1", None, None),
+        ("turn-2", None),
+        ("turn-1", "other-session"),
     ],
 )
 def test_unmatched_turn_usage_is_never_assigned_to_a_response_model(
-    turn_id: str, session_id: str | None, model: str | None
+    turn_id: str, session_id: str | None
 ) -> None:
     turn = _closed_turn(
         [
@@ -709,7 +773,7 @@ def test_unmatched_turn_usage_is_never_assigned_to_a_response_model(
         payload=CodexTurnPayload(
             turn_id=turn_id,
             session_id=session_id,
-            model=model,
+            model="a",
             token_usage=TokenUsage(input_tokens=999, cached_input_tokens=0),
             cost_usd=1,
         ),

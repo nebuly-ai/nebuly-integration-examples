@@ -117,12 +117,14 @@ Interaction key: user `message.id`. Closed when a later user message exists in t
 | `interaction.input` / `output` | `PROMPT_SENT` prompt / joined non-error `PROMPT_RESPONSE_RECEIVED` texts |
 | `interaction.time_start` / `time_end` | Prompt timestamp / last response or tool event |
 | `interaction.end_user` | `actor.user_id` |
-| `traces[].cost` (LLM trace) | `CODEX_TURN` `cost_usd` + `estimated_cost_usd` (micro-dollars) when a turn record is present |
+| `traces[].cost` (LLM trace) | Charge the matched turn’s `cost_usd` + `estimated_cost_usd` once in microdollars, including zero. Omit cost on all traces when neither amount is available. |
 | `traces[].input_tokens` | With known reads, prefer explicit `uncached_input_tokens`, including zero. Otherwise subtract verified reads once from the same call’s inclusive input. With unknown reads, keep the reliable inclusive input, including any unclassified tokens. If the total is unavailable or smaller than the known components, retain only reliable counts. |
-| `traces[].cache_read_input_tokens` | Use the matching turn’s `cached_input_tokens`, including zero. Fall back to successful responses. Resolve repeated snapshots by model and `call_id` (or `event_id` if missing) before grouping. Conflicting counters stay unknown. |
+| `traces[].cache_read_input_tokens` | For one responding model, prefer the matched turn’s `cached_input_tokens`, including zero. Otherwise use successful responses. Resolve repeated snapshots by model and `call_id` (or `event_id` if missing) before grouping. Conflicting counters stay unknown. |
 | `traces[].cache_write_input_tokens` (LLM trace) | `null` because the mapped Codex events supply no separate write count |
-| `traces` | One LLM trace per model plus tool traces from `TOOL_CALL_COMPLETED` / `TOOL_CALL_FAILED`. A matching turn supplies usage and cost to its model once. A turn without a model can supply these values only when the responses identify a single model. |
+| `traces` | One LLM trace per model plus tool traces from `TOOL_CALL_COMPLETED` / `TOOL_CALL_FAILED`. With one responding model, prefer matched turn counters even if the model names differ. With multiple models, use each model’s own response counts. |
 | `user_feedback` | Customer hooks via `build_codex_user_feedback` (no platform thumbs on Codex rows) |
+
+OpenAI reports a single turn cost. For multiple models, the connector puts that amount on the model named by the turn or, if there is no match, the first successful response model. Other models receive zero to prevent additional estimates. This preserves the turn total. The per-model amounts reflect this attribution rule and cannot establish what each model actually cost.
 
 Interaction key: `PROMPT_SENT.event_id`. Rows are ingested from `PROMPT_SENT`, `PROMPT_RESPONSE_RECEIVED`, and tool call events; legacy single-row `PROMPT_RESPONSE_RECEIVED` blobs with both prompt and response are still accepted.
 
