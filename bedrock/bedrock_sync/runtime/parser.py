@@ -66,15 +66,19 @@ def _envelope_usage(
         value = as_int(section.get(key))
         return fallback if value is None else value
 
+    reads = pick(input_section, "cacheReadInputTokenCount", body.cache_read_tokens)
+    writes = pick(input_section, "cacheWriteInputTokenCount", body.cache_write_tokens)
+    ordinary = as_int(input_section.get("inputTokenCount"))
+    if ordinary is None:
+        ordinary = body.input_tokens
+        # Only native OpenAI prompts include cache tokens. Use the final counts.
+        if body.prompt_tokens is not None and body.prompt_tokens >= reads + writes:
+            ordinary = body.prompt_tokens - reads - writes
     return TokenUsage(
-        input_tokens=pick(input_section, "inputTokenCount", body.input_tokens),
+        input_tokens=ordinary,
         output_tokens=pick(output_section, "outputTokenCount", body.output_tokens),
-        cache_read_tokens=pick(
-            input_section, "cacheReadInputTokenCount", body.cache_read_tokens
-        ),
-        cache_write_tokens=pick(
-            input_section, "cacheWriteInputTokenCount", body.cache_write_tokens
-        ),
+        cache_read_tokens=reads,
+        cache_write_tokens=writes,
     )
 
 

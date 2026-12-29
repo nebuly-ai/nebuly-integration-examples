@@ -558,6 +558,8 @@ def test_codex_waits_for_turn_record_then_sends_with_cost(
         timestamp=datetime_to_timestamp_str(prompt_ts + timedelta(minutes=2)),
     )
     turn_row = _codex_turn_row("turn-1")
+    turn_row["payload"]["token_usage"]["cached_input_tokens"] = 2
+    response["event_details"]["token_usage"]["cached_input_tokens"] = 1
 
     transport1 = _make_transport(
         pages={
@@ -592,7 +594,11 @@ def test_codex_waits_for_turn_record_then_sends_with_cost(
     RecordingNebuly.all_sent.clear()
     second = run_sync(_config(tmp_path, sources=("codex",), codex_cost_wait_hours=4))
     assert second.sources["codex"].sent == 1
-    assert RecordingNebuly.all_sent[-1]["traces"][-1]["cost"] == 10_000
+    trace = RecordingNebuly.all_sent[-1]["traces"][-1]
+    assert trace["cost"] == 10_000
+    assert trace["input_tokens"] == 3
+    assert trace["cache_read_input_tokens"] == 2
+    assert trace["cache_write_input_tokens"] is None
 
 
 def test_codex_sent_without_cost_after_wait(
@@ -841,3 +847,74 @@ def test_dry_run_writes_nothing(
     _patch_run(monkeypatch, transport)
     run_sync(_config(tmp_path, dry_run=True))
     assert not list(tmp_path.glob("**/compliance_store.db"))
+
+
+@pytest.mark.parametrize(
+    ("total", "reads", "remaining"),
+    [
+        (10000, 8500, 1500),
+        (10000, 0, 10000),
+        (8500, 8500, 0),
+        (None, 8500, None),
+        (None, 0, None),
+        (10000, None, 10000),
+    ],
+)
+def test_office_reply_keeps_token_usage_across_sync_runs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    total: int | None,
+    reads: int | None,
+    remaining: int | None,
+) -> None:
+    user = _chat_row(
+        "u",
+        author_type="user",
+        text="hi",
+        created_at=datetime_to_timestamp_str(_ago(minutes_ago=12)),
+    )
+    reply = _chat_row(
+        "a",
+        author_type="assistant",
+        text="ok",
+        previous_message_id="u",
+        created_at=datetime_to_timestamp_str(_ago(minutes_ago=10)),
+    )
+    usage = {"output_tokens": 500, "reasoning_output_tokens": 100}
+    if total is not None:
+        usage["input_tokens"] = total
+    if reads is not None:
+        usage["cached_input_tokens"] = reads
+    reply["message"]["office_editor"] = "excel"
+    reply["message"]["token_usage"] = usage
+    first = _make_transport(
+        pages={
+            EVENT_CONVERSATION_MESSAGE: {
+                "data": [{"id": "office"}],
+                "has_more": False,
+                "last_end_time": datetime_to_timestamp_str(_ago(minutes_ago=9)),
+            }
+        },
+        files={"office": [user, reply]},
+    )
+    _patch_run(monkeypatch, first)
+    assert run_sync(_config(tmp_path)).sources["chats"].sent == 0
+
+    _patch_run(
+        monkeypatch,
+        _make_transport(
+            pages={EVENT_CONVERSATION_MESSAGE: {"data": [], "has_more": False}},
+            files={},
+        ),
+    )
+    RecordingNebuly.all_sent.clear()
+    assert (
+        run_sync(_config(tmp_path, interaction_idle_minutes=1)).sources["chats"].sent
+        == 1
+    )
+    [trace] = RecordingNebuly.all_sent[-1]["traces"]
+    assert trace["cache_read_input_tokens"] == reads
+    assert trace["cache_write_input_tokens"] is None
+    assert trace.get("input_tokens") == remaining
+    assert trace["output_tokens"] == 500
+    assert "total_input_tokens" not in trace

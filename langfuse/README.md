@@ -80,6 +80,25 @@ poetry run python -m langfuse_sync --from-date 2026-06-01 --to-date 2026-06-23 -
 poetry run python -m langfuse_sync
 ```
 
+## Cache token counts
+
+Normalize each generation before grouping. OpenAI priority and flex calls report every token not read from cache in `input_priority` or `input_flex`, cache writes included. For them, subtract the known writes from that count and ignore `usageDetails.input` and `usage.input`.
+
+For other calls, when reads and writes are both known, add the other uncached buckets, such as `input_audio_tokens`, to `usageDetails.input`, including zero. If `usageDetails.input` is absent, subtract the verified reads and writes once from `usage.input`. Without a cache breakdown, use the full `usage.input` when it covers `usageDetails.input`. For example, 100 text tokens and 50 audio tokens give 150 input tokens. If the aggregate is missing, invalid or smaller than the reported input, keep `usageDetails.input`.
+
+For a partial breakdown, subtract only verified counts from a reliable `usage.input`. A prompt of 10,000 with 8,500 reads and unknown writes gives `input_tokens=1500`, even when only 1,000 are confirmed ordinary. If the prompt size is missing or less than the known components, keep only reliable counts. Leave unknown cache counts null. The connector sends no separate input total. Embedding and retrieval traces omit both cache fields.
+
+| Nebuly field | Accepted Langfuse keys |
+| --- | --- |
+| `cache_read_input_tokens` | `input_cached_tokens`, `input_cache_read`, `input_priority_cache_read`, `input_flex_cache_read`, `cache_read_input_tokens`, `cached_content_token_count` |
+| `cache_write_input_tokens` | `input_cache_write_tokens`, `input_cache_creation`, `input_priority_cache_creation`, `input_flex_cache_creation`, `cache_creation_input_tokens`, `cache_write_tokens`, `input_cache_write`, `cache_write_input_tokens` |
+
+Each count accepts non-negative integers, including zero. Matching aliases count once. If valid aliases disagree, the sync logs a warning and sends `null` for that count. Missing or invalid counts also yield `null`. The sync preserves the generation’s output and supplied cost, including zero.
+
+If `usageDetails` is missing or malformed, the sync sends both cache counts as `null`. It still reads ordinary input and output totals from `usage` and keeps the supplied cost.
+
+Langfuse can subtract writes with a specific lifetime from the generic write count, leaving zero or a partial count. The sync sends `cache_write_input_tokens: null` when any of `input_cache_creation_5m`, `input_cache_creation_1h`, `input_ephemeral_5m_input_tokens`, `input_ephemeral_1h_input_tokens`, `input_cache_write_30m_tokens` or `input_cache_write_12h_tokens` contains a positive integer. It never sums or forwards these lifetime counts. Zero and invalid lifetime values leave a valid write count unchanged.
+
 ## Known limitations
 
 - **Trace updates after settle lag:** Langfuse v3 has no trace `updatedAt`; late changes are not re-sent. Increase `LANGFUSE_SETTLE_LAG_SECONDS` for long runs.

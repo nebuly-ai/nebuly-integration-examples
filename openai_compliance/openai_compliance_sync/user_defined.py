@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .chat_converter import AssembledInteraction
-    from .codex_converter import CodexTurn
+    from .codex_converter import CodexModelUsage, CodexTurn
     from .models import CodexTurnRecord
 
 
@@ -74,17 +74,21 @@ def build_chat_traces(
 ) -> list[dict[str, Any]]:
     from .chat_converter import truncate_text, user_text  # noqa: PLC0415
 
-    traces: list[dict[str, Any]] = list(retrieval_traces)
-    traces.append(
-        {
-            "model": interaction.llm_model,
-            "messages": [
-                {"role": "user", "content": truncate_text(user_text(interaction.user))}
-            ],
-            "output": truncate_text(interaction.assistant_output_text()),
-        }
-    )
-    return traces
+    counts = interaction.token_counts
+    llm_trace: dict[str, Any] = {
+        "model": interaction.llm_model,
+        "messages": [
+            {"role": "user", "content": truncate_text(user_text(interaction.user))}
+        ],
+        "output": truncate_text(interaction.assistant_output_text()),
+        "cache_read_input_tokens": counts.reads,
+        "cache_write_input_tokens": None,
+    }
+    if counts.input_tokens is not None:
+        llm_trace["input_tokens"] = counts.input_tokens
+    if counts.output is not None:
+        llm_trace["output_tokens"] = counts.output
+    return [*retrieval_traces, llm_trace]
 
 
 def build_chat_user_feedback(
@@ -127,11 +131,7 @@ def build_codex_tags(
 def build_codex_traces(
     turn: CodexTurn,
     *,
-    llm_model: str,
-    input_tokens: int,
-    output_tokens: int,
-    output_text: str,
-    cost: int | None = None,
+    models: list[CodexModelUsage],
 ) -> list[dict[str, Any]]:
     from .chat_converter import truncate_text  # noqa: PLC0415
     from .codex_converter import prompt_text  # noqa: PLC0415
@@ -162,16 +162,20 @@ def build_codex_traces(
 
     prompt = prompt_text(turn.prompt.event_details)
 
-    llm_trace: dict[str, Any] = {
-        "model": llm_model,
-        "messages": [{"role": "user", "content": truncate_text(prompt)}],
-        "output": truncate_text(output_text),
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-    }
-    if cost is not None:
-        llm_trace["cost"] = cost
-    traces.append(llm_trace)
+    for model in models:
+        counts = model.counts
+        llm_trace: dict[str, Any] = {
+            "model": model.model,
+            "messages": [{"role": "user", "content": truncate_text(prompt)}],
+            "output": truncate_text(model.output_text),
+            "input_tokens": counts.input_tokens,
+            "output_tokens": counts.output,
+            "cache_read_input_tokens": counts.reads,
+            "cache_write_input_tokens": None,
+        }
+        if model.cost is not None:
+            llm_trace["cost"] = model.cost
+        traces.append(llm_trace)
     return traces
 
 

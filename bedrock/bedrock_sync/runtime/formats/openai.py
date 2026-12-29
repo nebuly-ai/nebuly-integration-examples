@@ -127,11 +127,9 @@ def _usage(usage: dict[str, Any]) -> TokenUsage | None:
     prompt_details = as_dict(usage.get("prompt_tokens_details"))
     cache_read = as_int(prompt_details.get("cached_tokens")) or 0
     cache_write = as_int(prompt_details.get("cache_write_tokens")) or 0
-    prompt = as_int(usage.get("prompt_tokens")) or 0
     return TokenUsage(
-        # OpenAI counts cached tokens inside prompt_tokens. Used only when the
-        # Bedrock envelope has no inputTokenCount, which then wins.
-        input_tokens=max(prompt - cache_read - cache_write, 0),
+        input_tokens=None,
+        prompt_tokens=as_int(usage.get("prompt_tokens")),
         output_tokens=as_int(usage.get("completion_tokens")) or 0,
         cache_read_tokens=cache_read,
         cache_write_tokens=cache_write,

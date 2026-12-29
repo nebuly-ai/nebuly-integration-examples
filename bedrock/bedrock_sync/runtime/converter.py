@@ -69,11 +69,16 @@ def _llm_traces(
             ),
             "",
         )
+        ordinary = [
+            i.usage.input_tokens
+            for i in invocations
+            if i.usage.input_tokens is not None
+        ]
         trace: dict[str, Any] = {
             "model": model,
             "messages": [{"role": "user", "content": user_input}],
             "output": user_defined.truncate(output),
-            "input_tokens": sum(i.usage.input_tokens for i in invocations),
+            "input_tokens": sum(ordinary) if ordinary else None,
             "output_tokens": sum(i.usage.output_tokens for i in invocations),
             "cache_read_input_tokens": sum(
                 i.usage.cache_read_tokens for i in invocations

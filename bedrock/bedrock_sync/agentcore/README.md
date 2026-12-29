@@ -71,7 +71,7 @@ Nebuly needs a user and some content, so only these stop a trace: no actor or tw
 | Warning (examples) | What is sent |
 | ------------------ | ------------ |
 | `unsupported_content` (image, file, audio in a message) | The text only |
-| `missing_usage`, `invalid_usage`, `missing_model` | The interaction without that model call's tokens |
+| `missing_usage`, `invalid_usage`, `conflicting_usage_aliases`, `missing_model` | The interaction without that model call's tokens |
 | `incomplete_tool`, `invalid_tool_input`, `missing_tool_span` | The interaction without that tool |
 | `missing_parent`, `disconnected_span`, `unfinished_descendant`, `unread_trace_history`, `conflicting_span`, `malformed_record` | What could be connected to the agent span; a late span updates it |
 | `missing_session` | The trace id as `conversation_id` |
@@ -96,6 +96,8 @@ A blocked trace waits in the state and is checked again on every run. So does a 
 | Tool traces | One per tool call of the main agent, with its input and result. Tools a sub-agent calls stay inside the tool call that launched it |
 
 The model is the one recorded on the model call spans, not the agent configuration. Texts (input, output, model outputs, tool inputs and results) are cut at 8000 characters (`MAX_CONTENT_CHARS` in `user_defined.py`).
+
+Under `gen_ai.usage.`, the connector accepts `cache_read_input_tokens` and `cache_read.input_tokens` for reads. It accepts `cache_write_input_tokens`, `cache_creation.input_tokens` and `cache_write.input_tokens` for writes. Matching aliases count once per call. Conflicting aliases produce a `conflicting_usage_aliases` warning.
 
 ## Run summary
 

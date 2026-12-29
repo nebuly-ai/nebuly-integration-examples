@@ -21,7 +21,7 @@ class LangfuseObservation(TypedDict, total=False):
     output: JsonValue
     startTime: str
     endTime: str
-    usageDetails: dict[str, int]
+    usageDetails: dict[str, int | None]
     usage: dict[str, int]
     calculatedTotalCost: float
     costDetails: dict[str, float]
@@ -70,6 +70,8 @@ class LLMTracePayload(TypedDict, total=False):
     input_tokens: int
     output_tokens: int
     cost: int
+    cache_read_input_tokens: int | None
+    cache_write_input_tokens: int | None
 
 
 class EmbeddingTracePayload(TypedDict, total=False):
@@ -99,12 +101,16 @@ class LLMTrace:
     input_tokens: int | None = None
     output_tokens: int | None = None
     cost: int | None = None
+    cache_read_input_tokens: int | None = None
+    cache_write_input_tokens: int | None = None
 
     def to_dict(self) -> LLMTracePayload:
         payload: LLMTracePayload = {
             "messages": self.messages,
             "model": self.model,
             "output": self.output,
+            "cache_read_input_tokens": self.cache_read_input_tokens,
+            "cache_write_input_tokens": self.cache_write_input_tokens,
         }
         if self.input_tokens is not None:
             payload["input_tokens"] = self.input_tokens

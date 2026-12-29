@@ -404,6 +404,7 @@ def _usage(span: Span) -> TokenUsage:
         (
             "gen_ai.usage.cache_write_input_tokens",
             "gen_ai.usage.cache_creation.input_tokens",
+            "gen_ai.usage.cache_write.input_tokens",
         ),
         default=0,
     )

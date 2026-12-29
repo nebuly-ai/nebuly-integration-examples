@@ -98,8 +98,14 @@ Each POST body has `{ interaction, traces, user_feedback, anonymize }`.
 | `interaction.time_start` / `time_end` | User / last assistant `message.created_at` (falls back to envelope `timestamp`) |
 | `interaction.end_user` | `actor.user_id` |
 | `interaction.tags` | Assistants' tools/skills, conversation metadata, Entra segments |
-| `traces` | `APP_LOG` request/response pairs in the interaction window + `LLMTrace` (no token fields on chat) |
+| `traces` | `APP_LOG` request/response pairs in the interaction window plus an LLM trace |
+| `traces[].input_tokens` (LLM trace) | The final assistant reply’s `message.token_usage.input_tokens` minus verified `cached_input_tokens` once. Keep the full input when reads are unknown. Omit input when the total is missing, invalid or smaller than the verified reads. |
+| `traces[].cache_read_input_tokens` (LLM trace) | The same reply’s `cached_input_tokens`, including zero. Keep verified reads even if the total is unusable. Missing or invalid reads are `null`. |
+| `traces[].cache_write_input_tokens` (LLM trace) | Always `null`. Chat messages have no verified write count. |
+| `traces[].output_tokens` (LLM trace) | Forward the same reply’s reported output, including zero. Do not add reasoning tokens. Omit unreported output. |
 | `user_feedback` | Inferred `regenerate` / `edit` slugs from the message tree (see limitations) |
+
+[OpenAI’s conversation message reference](https://admin.openai.com/public/admin/api-reference#tag/Conversation%20Messages) describes optional Office add-in usage that can be partial after a worker handoff. We assume input includes cache reads. For example, 10,000 input tokens with 8,500 reads become 1,500 remaining input tokens and 8,500 reads. Never fill gaps from earlier replies or tools. Messages without usage keep both cache counts null and omit input and output counts.
 
 Interaction key: user `message.id`. Closed when a later user message exists in the thread or when the last assistant message is older than `INTERACTION_IDLE_MINUTES`. Duplicate `message.id` rows update the stored snapshot when the envelope timestamp is newer.
 
@@ -111,9 +117,23 @@ Interaction key: user `message.id`. Closed when a later user message exists in t
 | `interaction.input` / `output` | `PROMPT_SENT` prompt / joined non-error `PROMPT_RESPONSE_RECEIVED` texts |
 | `interaction.time_start` / `time_end` | Prompt timestamp / last response or tool event |
 | `interaction.end_user` | `actor.user_id` |
-| `traces[].cost` (LLM trace) | `CODEX_TURN` `cost_usd` + `estimated_cost_usd` (micro-dollars) when a turn record is present |
-| `traces` | `LLMTrace` plus tool traces from `TOOL_CALL_COMPLETED` / `TOOL_CALL_FAILED` |
+| `traces[].cost` (LLM trace) | Charge the matched turn’s `cost_usd` + `estimated_cost_usd` once in microdollars, including zero. Omit cost on all traces when neither amount is available. |
+| `traces[].input_tokens` | With known reads, prefer explicit `uncached_input_tokens`, including zero. Otherwise subtract verified reads once from the same call’s inclusive input. With unknown reads, keep the reliable inclusive input, including any unclassified tokens. If the total is unavailable or smaller than the known components, retain only reliable counts. |
+| `traces[].cache_read_input_tokens` | For one responding model, prefer the matched turn’s `cached_input_tokens`, including zero. For multiple models, use successful responses and fill gaps from the turn as described below. Resolve repeated snapshots by model and `call_id` (or `event_id` if missing) before grouping. Conflicting counters stay unknown. |
+| `traces[].cache_write_input_tokens` (LLM trace) | `null` because the mapped Codex events supply no separate write count |
+| `traces` | One LLM trace per resolved model, at most one shared `unknown` trace, plus tool traces from `TOOL_CALL_COMPLETED` / `TOOL_CALL_FAILED`. With one responding model, prefer matched turn counters even if the model names differ. |
 | `user_feedback` | Customer hooks via `build_codex_user_feedback` (no platform thumbs on Codex rows) |
+
+For multiple responding models, the connector checks each matched turn counter separately and assigns a remainder to a model only when it is the sole possible owner. A response with an inclusive input count or a complete split already accounts for its input. If the turn omits `cached_input_tokens`, a response with only `uncached_input_tokens` can still account for some of the remaining input. Keep that share in `input_tokens` and leave unreported reads null. A missing or inconsistent total never overrides measured counts.
+
+When several models could own a positive remainder, combine only those models in one `unknown` trace. Keep their known counts plus the remainder, with responses in order. The `models` interaction tag lists all responding models in first-seen order. For a turn with 6,000 input tokens and no reported reads, the distinction matters.
+
+| Model A | Model B | Published input |
+| --- | --- | --- |
+| 1,000 uncached only | 500 uncached only or no counts | `unknown` gets 6,000, reads null |
+| 1,000 inclusive | 500 uncached only | A keeps 1,000 and B gets 5,000, reads null for both |
+
+OpenAI reports a single turn cost. For multiple models, the connector puts that amount on the model named by the turn or, if there is no match, the first successful response model. If that model belongs to the shared group, its cost follows the `unknown` trace. Other traces receive zero to prevent additional estimates. This preserves the supplied total. The per-model amounts reflect this attribution rule and cannot establish what each model actually cost. Without a supplied cost, an `unknown` trace has no model-specific rate for estimation.
 
 Interaction key: `PROMPT_SENT.event_id`. Rows are ingested from `PROMPT_SENT`, `PROMPT_RESPONSE_RECEIVED`, and tool call events; legacy single-row `PROMPT_RESPONSE_RECEIVED` blobs with both prompt and response are still accepted.
 

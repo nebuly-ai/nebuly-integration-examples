@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import cast
 
 from langfuse_sync.models import (
@@ -17,6 +18,34 @@ from langfuse_sync.models import (
     RetrievalTrace,
 )
 
+logger = logging.getLogger(__name__)
+
+_CACHE_READ_KEYS = (
+    "input_cached_tokens",
+    "input_cache_read",
+    "input_priority_cache_read",
+    "input_flex_cache_read",
+    "cache_read_input_tokens",
+    "cached_content_token_count",
+)
+_CACHE_WRITE_KEYS = (
+    "input_cache_write_tokens",
+    "input_cache_creation",
+    "input_priority_cache_creation",
+    "input_flex_cache_creation",
+    "cache_creation_input_tokens",
+    "cache_write_tokens",
+    "input_cache_write",
+    "cache_write_input_tokens",
+)
+_CACHE_WRITE_LIFETIME_KEYS = (
+    "input_cache_creation_5m",
+    "input_cache_creation_1h",
+    "input_ephemeral_5m_input_tokens",
+    "input_ephemeral_1h_input_tokens",
+    "input_cache_write_30m_tokens",
+    "input_cache_write_12h_tokens",
+)
 _VALID_ROLES = frozenset({"system", "user", "assistant", "tool"})
 _ROLE_ALIASES: dict[str, str] = {
     "system_message": "system",
@@ -279,10 +308,15 @@ def _observation_cost_micro_dollars(observation: LangfuseObservation) -> int | N
     return None
 
 
+def _usage_details(observation: LangfuseObservation) -> dict[str, int | None]:
+    details = observation.get("usageDetails")
+    return details if isinstance(details, dict) else {}
+
+
 def _observation_token_counts(
     observation: LangfuseObservation,
 ) -> tuple[int | None, int | None]:
-    usage = observation.get("usageDetails") or {}
+    usage = _usage_details(observation)
     fallback = observation.get("usage") or {}
     input_tokens = usage.get("input")
     if input_tokens is None:
@@ -291,6 +325,75 @@ def _observation_token_counts(
     if output_tokens is None:
         output_tokens = fallback.get("output")
     return input_tokens, output_tokens
+
+
+def _cache_values(observation: LangfuseObservation, keys: tuple[str, ...]) -> set[int]:
+    details = _usage_details(observation)
+    return {
+        value
+        for key in keys
+        if isinstance(value := details.get(key), int)
+        and not isinstance(value, bool)
+        and value >= 0
+    }
+
+
+def _cache_count(
+    observation: LangfuseObservation, aliases: tuple[str, ...]
+) -> int | None:
+    """Aliases can report the same bucket. Distinct values are ambiguous."""
+    values = _cache_values(observation, aliases)
+    if len(values) > 1:
+        logger.warning("Conflicting Langfuse usage aliases for %s", aliases[0])
+        return None
+    return next(iter(values), None)
+
+
+def _input_count(value: object) -> int | None:
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        else None
+    )
+
+
+def _tier_input(usage: dict[str, int | None], writes: int | None) -> int | None:
+    """OpenAI tier counts hold every token not read from cache, writes included."""
+    for key in ("input_priority", "input_flex"):
+        count = _input_count(usage.get(key))
+        if count is not None and count >= (writes or 0):
+            return count - (writes or 0)
+    return None
+
+
+def _uncached_buckets(usage: dict[str, int | None]) -> int:
+    """Sum the input buckets, such as audio, that Langfuse moves out of `input`."""
+    return sum(
+        _input_count(value) or 0
+        for key, value in usage.items()
+        if key.startswith("input_") and "cache" not in key and "ephemeral" not in key
+    )
+
+
+def _generation_input(
+    observation: LangfuseObservation,
+    *,
+    reads: int | None,
+    writes: int | None,
+) -> int | None:
+    """Use the full prompt minus verified cache counts unless the split is complete."""
+    usage = _usage_details(observation)
+    tier_input = _tier_input(usage, writes)
+    if tier_input is not None:
+        return tier_input
+    ordinary = _input_count(usage.get("input"))
+    total = _input_count((observation.get("usage") or {}).get("input"))
+    if ordinary is not None and reads is not None and writes is not None:
+        return ordinary + _uncached_buckets(usage)
+    cached = (reads or 0) + (writes or 0)
+    if total is None or total < cached + (ordinary or 0):
+        return ordinary
+    return total - cached
 
 
 def _child_observation_ids(observations: list[LangfuseObservation]) -> set[str]:
@@ -361,7 +464,12 @@ def convert_observations_to_traces(
             continue
 
         if obs_type == "GENERATION" or observation.get("model") is not None:
-            input_tokens, output_tokens = _observation_token_counts(observation)
+            _, output_tokens = _observation_token_counts(observation)
+            reads = _cache_count(observation, _CACHE_READ_KEYS)
+            # Langfuse may report only the remainder after lifetime-specific writes.
+            lifetime = any(_cache_values(observation, _CACHE_WRITE_LIFETIME_KEYS))
+            writes = None if lifetime else _cache_count(observation, _CACHE_WRITE_KEYS)
+            input_tokens = _generation_input(observation, reads=reads, writes=writes)
             model = str(
                 observation.get("model") or observation.get("name") or "unknown"
             )
@@ -373,6 +481,8 @@ def convert_observations_to_traces(
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                     cost=_observation_cost_micro_dollars(observation),
+                    cache_read_input_tokens=reads,
+                    cache_write_input_tokens=writes,
                 )
             )
 

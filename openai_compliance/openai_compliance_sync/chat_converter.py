@@ -10,6 +10,7 @@ from . import user_defined
 from .config import datetime_to_timestamp_str
 from .entra import EntraDirectory, apply_directory_segments, apply_directory_tags
 from .models import AppLogRecord, ConversationMessageRecord
+from .token_usage import TokenCounts, remaining_input
 
 if TYPE_CHECKING:
     from .store import StoredAppCall, StoredChatMessage
@@ -25,6 +26,24 @@ class AssembledInteraction:
     closed: bool
     regenerated: bool = False
     edited: bool = False
+
+    @property
+    def token_counts(self) -> TokenCounts:
+        """Only the final assistant reply can supply usage for this interaction."""
+        for record in reversed(self.assistants):
+            if _author_role(record) != "assistant":
+                continue
+            message = record.message
+            # Treat Office input as inclusive, even when the reported usage is partial.
+            reads = message.reported_cache_reads
+            return TokenCounts(
+                input_tokens=remaining_input(
+                    total=message.reported_input_tokens, reads=reads
+                ),
+                reads=reads,
+                output=message.reported_output_tokens,
+            )
+        return TokenCounts(None, None, None)
 
     @property
     def llm_model(self) -> str:
