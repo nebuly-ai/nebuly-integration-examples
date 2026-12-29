@@ -102,12 +102,32 @@ def _inputs(
         pending = [c for name in pending_names for c in calls[name]]
         inputs.setdefault(key, []).extend(_inputs_with_reads(pending, reads.balance))
 
-    ordinary = remaining_input(
+    reported_reads = reads.for_models(set(calls))
+    partial = turn.cached_input_tokens is None and bool(reads.missing)
+    remaining = remaining_input(
         ordinary=turn.uncached_input_tokens,
-        reads=reads.for_models(set(calls)),
+        reads=reported_reads,
         total=turn.input_tokens,
+        partial=partial,
     )
-    return _counter(inputs, ordinary)
+    if (
+        partial
+        and remaining is not None
+        and remaining > (turn.uncached_input_tokens or 0)
+    ):
+        # An uncached count alone is a lower bound. Without a reliable inclusive
+        # count, this model can also own unclassified input from the turn.
+        for name in reads.missing:
+            if any(_has_unclassified_input(c) for c in calls[name]):
+                inputs[name].append(None)
+    return _counter(inputs, remaining)
+
+
+def _has_unclassified_input(call: TokenUsage) -> bool:
+    return call.cached_input_tokens is None and (
+        call.input_tokens is None
+        or call.input_tokens < (call.uncached_input_tokens or 0)
+    )
 
 
 def _single_model_counts(

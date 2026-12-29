@@ -124,9 +124,14 @@ Interaction key: user `message.id`. Closed when a later user message exists in t
 | `traces` | One LLM trace per resolved model, at most one shared `unknown` trace, plus tool traces from `TOOL_CALL_COMPLETED` / `TOOL_CALL_FAILED`. With one responding model, prefer matched turn counters even if the model names differ. |
 | `user_feedback` | Customer hooks via `build_codex_user_feedback` (no platform thumbs on Codex rows) |
 
-For multiple responding models, the connector keeps measured counts and checks each matched turn counter separately. If only one model is missing a count, it gets the exact remainder. A zero remainder means every missing share is zero. A smaller turn total never overrides measured counts. Without a usable turn counter, the connector keeps only the available response counts.
+For multiple responding models, the connector checks each matched turn counter separately and assigns a remainder to a model only when it is the sole possible owner. A response with an inclusive input count or a complete split already accounts for its input. If the turn omits `cached_input_tokens`, a response with only `uncached_input_tokens` can still account for some of the remaining input. Keep that share in `input_tokens` and leave unreported reads null. A missing or inconsistent total never overrides measured counts.
 
-When several models share a positive remainder that cannot be split, only those models share one `unknown` trace. Their responses stay in order. The `models` interaction tag lists all responding models in first-seen order. For example, if one model accounts for 6,000 of 10,000 input tokens and two others supply no counts, the first model keeps 6,000 and `unknown` carries the remaining 4,000. Cache reads are separated from inclusive input once.
+When several models could own a positive remainder, combine only those models in one `unknown` trace. Keep their known counts plus the remainder, with responses in order. The `models` interaction tag lists all responding models in first-seen order. For a turn with 6,000 input tokens and no reported reads, the distinction matters.
+
+| Model A | Model B | Published input |
+| --- | --- | --- |
+| 1,000 uncached only | 500 uncached only or no counts | `unknown` gets 6,000, reads null |
+| 1,000 inclusive | 500 uncached only | A keeps 1,000 and B gets 5,000, reads null for both |
 
 OpenAI reports a single turn cost. For multiple models, the connector puts that amount on the model named by the turn or, if there is no match, the first successful response model. If that model belongs to the shared group, its cost follows the `unknown` trace. Other traces receive zero to prevent additional estimates. This preserves the supplied total. The per-model amounts reflect this attribution rule and cannot establish what each model actually cost. Without a supplied cost, an `unknown` trace has no model-specific rate for estimation.
 

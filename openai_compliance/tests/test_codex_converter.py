@@ -922,6 +922,92 @@ def test_pooled_output_stays_in_response_order_and_preserves_model_names() -> No
     ) == (550, 250, 15)
 
 
+@pytest.mark.parametrize(
+    ("ordinary", "second"),
+    [(1500, TokenUsage(uncached_input_tokens=500)), (None, None)],
+)
+def test_turn_without_reads_pools_every_possible_owner_of_extra_input(
+    ordinary: int | None, second: TokenUsage | None
+) -> None:
+    payload = _multi_model_payload(
+        [("a", TokenUsage(uncached_input_tokens=1000)), ("b", second)],
+        usage=TokenUsage(input_tokens=6000, uncached_input_tokens=ordinary),
+    )
+    [trace] = payload["traces"]
+    assert trace["model"] == "unknown"
+    assert trace["input_tokens"] == 6000
+    assert trace["cache_read_input_tokens"] is None
+    assert trace["cost"] == 40_000
+    assert payload["interaction"]["tags"]["models"] == "a,b"
+
+
+@pytest.mark.parametrize(
+    ("first", "reads"),
+    [
+        (TokenUsage(input_tokens=1000), None),
+        (TokenUsage(uncached_input_tokens=1000, cached_input_tokens=0), 0),
+        (TokenUsage(input_tokens=1000, cached_input_tokens=200), 200),
+    ],
+)
+def test_turn_without_reads_assigns_extra_input_only_to_its_sole_possible_owner(
+    first: TokenUsage, reads: int | None
+) -> None:
+    payload = _multi_model_payload(
+        [("a", first), ("b", TokenUsage(uncached_input_tokens=500))],
+        usage=TokenUsage(input_tokens=6000, uncached_input_tokens=1500 - (reads or 0)),
+    )
+    a, b = payload["traces"]
+    assert (a["model"], a["input_tokens"], a["cache_read_input_tokens"]) == (
+        "a",
+        1000 - (reads or 0),
+        reads,
+    )
+    assert (b["model"], b["input_tokens"], b["cache_read_input_tokens"]) == (
+        "b",
+        5000,
+        None,
+    )
+    assert [a["cost"], b["cost"]] == [40_000, 0]
+
+
+def test_turn_without_reads_keeps_a_complete_model_out_of_the_shared_balance() -> None:
+    payload = _multi_model_payload(
+        [
+            ("a", TokenUsage(input_tokens=2000, cached_input_tokens=500)),
+            ("b", TokenUsage(uncached_input_tokens=1000)),
+            ("c", None),
+        ],
+        usage=TokenUsage(input_tokens=6000),
+        model="b",
+    )
+    a, pooled = payload["traces"]
+    assert (a["model"], a["input_tokens"], a["cache_read_input_tokens"]) == (
+        "a",
+        1500,
+        500,
+    )
+    assert (
+        pooled["model"],
+        pooled["input_tokens"],
+        pooled["cache_read_input_tokens"],
+    ) == ("unknown", 4000, None)
+    assert [a["cost"], pooled["cost"]] == [0, 40_000]
+
+
+@pytest.mark.parametrize("total", [None, 900, 1500])
+def test_no_extra_inclusive_input_keeps_ordinary_counts_separate(
+    total: int | None,
+) -> None:
+    payload = _multi_model_payload(
+        [("a", TokenUsage(uncached_input_tokens=1000)), ("b", None)],
+        usage=TokenUsage(input_tokens=total, uncached_input_tokens=1500),
+    )
+    assert [
+        (t["model"], t["input_tokens"], t["cache_read_input_tokens"])
+        for t in payload["traces"]
+    ] == [("a", 1000, None), ("b", 500, None)]
+
+
 def test_zero_balance_keeps_individually_resolved_models() -> None:
     payload = _multi_model_payload(
         [
