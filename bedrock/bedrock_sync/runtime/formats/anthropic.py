@@ -120,9 +120,14 @@ def _usage(usage: dict[str, Any]) -> TokenUsage:
     return TokenUsage(
         input_tokens=as_int(usage.get("input_tokens")) or 0,
         output_tokens=as_int(usage.get("output_tokens")) or 0,
-        cache_read_tokens=as_int(usage.get("cache_read_input_tokens")) or 0,
-        cache_write_tokens=as_int(usage.get("cache_creation_input_tokens")) or 0,
+        cache_read_tokens=as_int(usage.get("cache_read_input_tokens")),
+        cache_write_tokens=as_int(usage.get("cache_creation_input_tokens")),
     )
+
+
+def _merge_cache_count(base: int | None, new: int | None) -> int | None:
+    """Like ``new or base``, but a reported 0 is not lost to a missing count."""
+    return new if base is None else new or base
 
 
 def _merge_usage(base: TokenUsage, update: dict[str, Any]) -> TokenUsage:
@@ -131,8 +136,12 @@ def _merge_usage(base: TokenUsage, update: dict[str, Any]) -> TokenUsage:
     return TokenUsage(
         input_tokens=new.input_tokens or base.input_tokens,
         output_tokens=new.output_tokens or base.output_tokens,
-        cache_read_tokens=new.cache_read_tokens or base.cache_read_tokens,
-        cache_write_tokens=new.cache_write_tokens or base.cache_write_tokens,
+        cache_read_tokens=_merge_cache_count(
+            base.cache_read_tokens, new.cache_read_tokens
+        ),
+        cache_write_tokens=_merge_cache_count(
+            base.cache_write_tokens, new.cache_write_tokens
+        ),
     )
 
 

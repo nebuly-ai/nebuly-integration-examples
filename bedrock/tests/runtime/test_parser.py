@@ -588,3 +588,61 @@ def test_openai_prompt_uses_resolved_envelope_and_body_counts_once(
         usage.cache_write_tokens,
         usage.output_tokens,
     ) == (ordinary, reads, writes, 11)
+
+
+# --- Unreported cache counts ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("details", "expected", "ordinary"),
+    [
+        ({}, (None, None), 50),
+        ({"cached_tokens": 0}, (0, None), 50),
+        ({"cached_tokens": 40}, (40, None), 10),
+        ({"cached_tokens": 0, "cache_write_tokens": 0}, (0, 0), 50),
+    ],
+)
+def test_openai_keeps_unreported_cache_counts_apart_from_zero(
+    details: dict[str, int], expected: tuple[int | None, int | None], ordinary: int
+) -> None:
+    output = {
+        "object": "chat.completion",
+        "choices": [{"message": {"role": "assistant", "content": "A"}}],
+        "usage": {"prompt_tokens": 50, "prompt_tokens_details": details},
+    }
+    record = _openai_record(output, [{"role": "user", "content": "Q"}])
+    del record["input"]["inputTokenCount"]
+
+    usage = _parse(record).usage
+
+    assert (usage.cache_read_tokens, usage.cache_write_tokens) == expected
+    assert usage.input_tokens == ordinary
+
+
+@pytest.mark.parametrize(
+    ("start", "delta", "expected"),
+    [
+        ({}, {}, None),
+        ({"cache_read_input_tokens": 0}, {}, 0),
+        ({}, {"cache_read_input_tokens": 0}, 0),
+        ({"cache_read_input_tokens": 100}, {}, 100),
+        ({"cache_read_input_tokens": 100}, {"cache_read_input_tokens": 0}, 100),
+        ({"cache_read_input_tokens": 0}, {"cache_read_input_tokens": 100}, 100),
+    ],
+)
+def test_anthropic_stream_keeps_unreported_cache_counts_apart_from_zero(
+    start: dict[str, int], delta: dict[str, int], expected: int | None
+) -> None:
+    events = [
+        {"type": "message_start", "message": {"usage": {"input_tokens": 9, **start}}},
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn"},
+            "usage": {"output_tokens": 20, **delta},
+        },
+    ]
+
+    usage = _parse(_anthropic_record(events)).usage
+
+    assert usage.cache_read_tokens == expected
+    assert usage.cache_write_tokens is None

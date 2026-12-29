@@ -69,12 +69,13 @@ class StopReason(StrEnum):
 @dataclass(frozen=True)
 class TokenUsage:
     """Token counts of one call. The Bedrock envelope counters win over the
-    body ones (see ``parser._envelope_usage``); the body only fills gaps."""
+    body ones (see ``parser._envelope_usage``); the body only fills gaps.
+    A cache count is ``None`` when neither reported it."""
 
     input_tokens: int | None = 0
     output_tokens: int = 0
-    cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
     # Native OpenAI prompt size, consumed when merging envelope counters.
     prompt_tokens: int | None = None
 

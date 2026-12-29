@@ -132,7 +132,7 @@ def build_segments(
 
 def trace_cost(invocations: list[Invocation]) -> int | None:  # noqa: ARG001
     """Cost of these calls in micro-dollars, or None to let Nebuly compute it
-    from the model and the tokens."""
+    from the model and the tokens. A cache count is None when not reported."""
     return None
 
 

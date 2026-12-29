@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+import pytest
 from github_copilot_sync import converter
 from github_copilot_sync.conversations import ConversationBuilder
 from github_copilot_sync.converter import SkipReason, turn_to_payload
@@ -14,7 +15,6 @@ from github_copilot_sync.store import Store
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
     from github_copilot_sync.openai_body import ParsedBody
 
 
@@ -310,6 +310,51 @@ def test_reported_cache_counts_are_grouped_once_per_model(tmp_path: Path) -> Non
     assert "cache_read_input_tokens" not in tool
     assert "cache_write_input_tokens" not in tool
     assert "total_input_tokens" not in tool
+
+
+def _usage(**details: int) -> dict[str, object]:
+    return {"prompt_tokens": 10, "prompt_tokens_details": details}
+
+
+@pytest.mark.parametrize(
+    ("usages", "expected"),
+    [
+        ([None, None], (None, None, 0)),
+        ([{"prompt_tokens": 10}, None], (None, None, 10)),
+        ([_usage(cached_tokens=0), _usage()], (0, None, 20)),
+        ([_usage(cached_tokens=4), _usage(cache_write_tokens=1)], (4, 1, 15)),
+    ],
+)
+def test_unreported_cache_counts_are_null(
+    tmp_path: Path,
+    usages: list[dict[str, object] | None],
+    expected: tuple[int | None, int | None, int],
+) -> None:
+    calls = []
+    for index, usage in enumerate(usages):
+        call = _call(
+            request_ms=1_000 + index * 2_000, response_ms=2_000 + index * 2_000
+        )
+        body = json.loads(json.loads(call.response_body))
+        del body["usage"]
+        if usage is not None:
+            body["usage"] = usage
+        calls.append(
+            replace(call, github_request_id=f"req-{index}", response_body=_wrap(body))
+        )
+    turn = replace(_closed_turn(tmp_path, *calls), calls=tuple(calls))
+
+    payload = turn_to_payload(
+        turn, end_user="u", email=None, anonymize=False, directory=None
+    )
+
+    assert not isinstance(payload, SkipReason)
+    [trace] = payload["traces"]
+    assert (
+        trace["cache_read_input_tokens"],
+        trace["cache_write_input_tokens"],
+        trace["input_tokens"],
+    ) == expected
 
 
 def test_out_of_order_calls_match_chronological_result(tmp_path: Path) -> None:

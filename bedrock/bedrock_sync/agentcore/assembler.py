@@ -363,14 +363,11 @@ def _check_content(
         diagnostics.append(Diagnostic("empty_interaction", root.trace_id, root.span_id))
 
 
-def _counter(
-    attrs: dict[str, Any], aliases: tuple[str, ...], *, default: int | None = None
-) -> int:
+def _optional_counter(attrs: dict[str, Any], aliases: tuple[str, ...]) -> int | None:
+    """The counter under any of its aliases, or None when the span has none."""
     values = [attrs[key] for key in aliases if key in attrs]
     if not values:
-        if default is not None:
-            return default
-        raise ValueError("missing_usage")
+        return None
     if any(
         isinstance(value, bool) or not isinstance(value, int) or value < 0
         for value in values
@@ -379,6 +376,13 @@ def _counter(
     if len(set(values)) != 1:
         raise ValueError("conflicting_usage_aliases")
     return int(values[0])
+
+
+def _counter(attrs: dict[str, Any], aliases: tuple[str, ...]) -> int:
+    value = _optional_counter(attrs, aliases)
+    if value is None:
+        raise ValueError("missing_usage")
+    return value
 
 
 def _usage(span: Span) -> TokenUsage:
@@ -391,26 +395,25 @@ def _usage(span: Span) -> TokenUsage:
     )
     # Strands Usage declares cache counters optional. Some observed subagent
     # calls omit both aliases; mandatory input/output counters still fail closed.
-    read = _counter(
+    read = _optional_counter(
         attrs,
         (
             "gen_ai.usage.cache_read_input_tokens",
             "gen_ai.usage.cache_read.input_tokens",
         ),
-        default=0,
     )
-    write = _counter(
+    write = _optional_counter(
         attrs,
         (
             "gen_ai.usage.cache_write_input_tokens",
             "gen_ai.usage.cache_creation.input_tokens",
             "gen_ai.usage.cache_write.input_tokens",
         ),
-        default=0,
     )
-    if incoming < read + write:
+    noncached = incoming - (read or 0) - (write or 0)
+    if noncached < 0:
         raise ValueError("negative_noncached_input")
-    return TokenUsage(incoming - read - write, outgoing, read, write)
+    return TokenUsage(noncached, outgoing, read, write)
 
 
 def _model_call(span: Span, diagnostics: list[Diagnostic]) -> ModelCall | None:

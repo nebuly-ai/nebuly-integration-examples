@@ -5,7 +5,7 @@
   sub-agent), its text blocks joined;
 - one LLM trace per model with the tokens of every call, sub-agents included:
   ``input_tokens`` without the cached prompt, cache read and write as extra
-  keys, as in the AgentCore connector;
+  keys (null when no call reported them), as in the AgentCore connector;
 - one retrieval trace per answered tool call of the final call's history.
 """
 
@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from bedrock_sync.shared.keys import pseudonymize
 from bedrock_sync.shared.model_names import nebuly_model_name
 from bedrock_sync.shared.time_utils import datetime_to_timestamp_str
+from bedrock_sync.shared.usage import sum_reported
 
 from . import user_defined
 from .models import join_text, turn_start
@@ -69,21 +70,16 @@ def _llm_traces(
             ),
             "",
         )
-        ordinary = [
-            i.usage.input_tokens
-            for i in invocations
-            if i.usage.input_tokens is not None
-        ]
         trace: dict[str, Any] = {
             "model": model,
             "messages": [{"role": "user", "content": user_input}],
             "output": user_defined.truncate(output),
-            "input_tokens": sum(ordinary) if ordinary else None,
+            "input_tokens": sum_reported(i.usage.input_tokens for i in invocations),
             "output_tokens": sum(i.usage.output_tokens for i in invocations),
-            "cache_read_input_tokens": sum(
+            "cache_read_input_tokens": sum_reported(
                 i.usage.cache_read_tokens for i in invocations
             ),
-            "cache_write_input_tokens": sum(
+            "cache_write_input_tokens": sum_reported(
                 i.usage.cache_write_tokens for i in invocations
             ),
         }

@@ -148,7 +148,7 @@ Each POST body is `{ interaction, traces, user_feedback, anonymize }`.
 
 Turns with empty input or empty output are skipped.
 
-The LLM trace does not send `cost`. Usage records carry no spend. Nebuly can estimate a cost from the model and the token counts; that figure is Nebuly's estimate and does not reflect GitHub's billed amount (AI credits, discounts). Per-interaction billing reconciliation and the OTel `nano_aiu` signal are not implemented. A response body with no `usage` object contributes no tokens, so the trace can show zeros.
+The LLM trace does not send `cost`. Usage records carry no spend. Nebuly can estimate a cost from the model and the token counts; that figure is Nebuly's estimate and does not reflect GitHub's billed amount (AI credits, discounts). Per-interaction billing reconciliation and the OTel `nano_aiu` signal are not implemented. A response body with no `usage` object contributes no tokens, so the trace can show zero input and output tokens. Cache read and write counts are `null` when no response reported them.
 
 ## CSV export
 

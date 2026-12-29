@@ -122,7 +122,7 @@ Nebuly identifies a conversation by `conversation_id` together with the end user
 | `interaction.time_start` / `time_end` | Start of the first call / end of the last call |
 | `interaction.end_user` | `user_id`, or its pseudonym ([End user](../../README.md#end-user)) |
 | `interaction.tags` | `model` (of the answer), `models` (if more than one), `aws account`, `tools used`, and your extra `requestMetadata` keys |
-| LLM traces | One per model, with the tokens of every call (sub-agents included). `input_tokens` excludes cache reads and writes, which are sent separately. Each envelope counter wins, including zero. Only a native OpenAI `prompt_tokens` fallback includes cache usage. Subtract the resolved reads and writes once before grouping. When they exceed that prompt, leave ordinary input unknown. |
+| LLM traces | One per model, with the tokens of every call (sub-agents included). `input_tokens` excludes cache reads and writes, which are sent separately. Each envelope counter wins, including zero. Only a native OpenAI `prompt_tokens` fallback includes cache usage. Subtract the resolved reads and writes once before grouping. When they exceed that prompt, leave ordinary input unknown. Each cache count sums the calls that reported it, and is `null` when none did. |
 | Retrieval traces | One per answered tool call of the turn (sub-agents launched through a tool included) |
 
 Texts are cut at 8000 characters (`MAX_CONTENT_CHARS` in `user_defined.py`). An interaction with neither input nor output is skipped (`empty_interaction`), as is one where every call is marked as sub-agent (`no_main_call`).

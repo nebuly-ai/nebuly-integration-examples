@@ -62,7 +62,7 @@ def _envelope_usage(
     """Envelope counters are Bedrock's own and win; the body fills the gaps."""
     body = body or TokenUsage()
 
-    def pick(section: JsonDict, key: str, fallback: int) -> int:
+    def pick[T: int | None](section: JsonDict, key: str, fallback: T) -> int | T:
         value = as_int(section.get(key))
         return fallback if value is None else value
 
@@ -72,8 +72,9 @@ def _envelope_usage(
     if ordinary is None:
         ordinary = body.input_tokens
         # Only native OpenAI prompts include cache tokens. Use the final counts.
-        if body.prompt_tokens is not None and body.prompt_tokens >= reads + writes:
-            ordinary = body.prompt_tokens - reads - writes
+        cached = (reads or 0) + (writes or 0)
+        if body.prompt_tokens is not None and body.prompt_tokens >= cached:
+            ordinary = body.prompt_tokens - cached
     return TokenUsage(
         input_tokens=ordinary,
         output_tokens=pick(output_section, "outputTokenCount", body.output_tokens),

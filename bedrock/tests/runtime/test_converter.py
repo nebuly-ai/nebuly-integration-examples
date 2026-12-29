@@ -176,6 +176,52 @@ def test_cache_counts_use_envelope_then_body_per_counter_before_grouping() -> No
     assert trace["output_tokens"] == 10
 
 
+def _call_with_cache(second: int, **counts: int) -> Invocation:
+    """A call that reports only the given cache counts, in its body."""
+    record = converse_record(
+        [user("Q")],
+        "A",
+        request_id=f"r{second}",
+        timestamp=f"2026-11-11T10:00:{second:02d}Z",
+        metadata=_meta(),
+    )
+    for key in ("cacheReadInputTokenCount", "cacheWriteInputTokenCount"):
+        del record["input"][key]
+    usage = record["output"]["outputBodyJson"]["usage"]
+    for key in ("cacheReadInputTokens", "cacheWriteInputTokens"):
+        del usage[key]
+    usage.update(counts)
+    parsed = parse_record(record)
+    assert isinstance(parsed, Invocation)
+    return parsed
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ({}, {}, (None, None)),
+        ({"cacheReadInputTokens": 0}, {}, (0, None)),
+        ({"cacheReadInputTokens": 5}, {"cacheWriteInputTokens": 3}, (5, 3)),
+    ],
+)
+def test_unreported_cache_counts_are_null(
+    first: dict[str, int],
+    second: dict[str, int],
+    expected: tuple[int | None, int | None],
+) -> None:
+    interaction = _interaction(
+        _call_with_cache(0, **first), _call_with_cache(1, **second)
+    )
+
+    [trace] = _payload(interaction)["traces"]
+
+    assert (
+        trace["cache_read_input_tokens"],
+        trace["cache_write_input_tokens"],
+    ) == expected
+    assert trace["input_tokens"] == 20
+
+
 def test_all_calls_marked_as_subagent_is_skipped() -> None:
     interaction = _interaction(_call("c1", 0, [user("Q")], "A", metadata=_meta(**SUB)))
 

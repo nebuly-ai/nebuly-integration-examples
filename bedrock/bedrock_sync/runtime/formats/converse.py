@@ -145,12 +145,10 @@ def parse(input_body: dict[str, Any], output_body: object) -> ParsedBody:
             output_tokens=as_int(usage.get("outputTokens")) or 0,
             cache_read_tokens=_first_int(
                 usage, "cacheReadInputTokens", "cacheReadInputTokenCount"
-            )
-            or 0,
+            ),
             cache_write_tokens=_first_int(
                 usage, "cacheWriteInputTokens", "cacheWriteInputTokenCount"
-            )
-            or 0,
+            ),
         )
         if usage
         else None,
